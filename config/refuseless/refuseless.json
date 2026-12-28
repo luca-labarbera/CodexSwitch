@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "providers": [
+    {
+      "id": "refuseless",
+      "displayName": "Refuseless",
+      "kind": "openai-compatible",
+      "ownedBy": "refuseless",
+      "protocol": "openai",
+      "baseUrl": "https://api.refuseless.com/v1",
+      "baseUrlEnv": "REFUSELESS_API_BASE_URL",
+      "planNote": "Paid models require available credits. Promo models use separate promotional credits and may return model_busy while free slots are full.",
+      "credential": {
+        "environment": ["REFUSELESS_API_KEY"],
+        "file": "refuseless-api-key.secret",
+        "legacyFiles": [],
+        "keychainServices": ["codex-router-refuseless"],
+        "prompt": "Refuseless API key",
+        "label": "Refuseless API key"
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+Codex Switch 1.0.1
+macOS 13 or later · Apple silicon
+
+1. Open the installer package in this disk image.
+2. Launch Codex Switch from Applications.
+3. If this is your first setup, sign in to Codex and open its model picker.
+4. Click the provider icon in the menu bar and choose “Collega Codex”.
+5. Restart Codex. Keep Codex Switch running while you chat.
+
+Already connected through Better Codex? Quit the old service first. Your
+existing router profile stays in ~/.codex/codex-router.
+
+Codex Switch is an independent project by Luca La Barbera.

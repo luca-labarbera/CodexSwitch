@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "slug": "bedrock/ergo-1.0",
+      "gatewayModel": "bedrock-ergo-1-0",
+      "upstreamModel": "global.amazon.ergo-1.0",
+      "provider": "bedrock",
+      "listed": true,
+      "displayName": "Amazon Ergo 1.0 (Bedrock)",
+      "description": "Amazon Ergo 1.0 through Amazon Bedrock.",
+      "priority": 100,
+      "defaultEffort": "medium",
+      "reasoningLevels": [
+        { "effort": "low", "description": "Faster reasoning" },
+        { "effort": "medium", "description": "Balanced reasoning" },
+        { "effort": "high", "description": "Deep reasoning" },
+        { "effort": "xhigh", "description": "Extended reasoning" },
+        { "effort": "max", "description": "Maximum reasoning" }
+      ],
+      "contextWindow": 1048568,
+      "autoCompact": 891282,
+      "inputModalities": ["text"],
+      "compHash": "bedrock-ergo-1-0-v1"
+    }
+  ]
+}

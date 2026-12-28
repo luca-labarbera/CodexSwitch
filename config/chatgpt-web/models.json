@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "slug": "chatgpt-web/web",
+      "gatewayModel": "chatgpt-web",
+      "upstreamModel": "chatgpt-web",
+      "provider": "chatgpt-web",
+      "listed": true,
+      "displayName": "ChatGPT Web",
+      "description": "ChatGPT Web through local codex-chatgpt-web bridge.",
+      "priority": 12,
+      "defaultEffort": "high",
+      "reasoningLevels": [
+        {
+          "effort": "low",
+          "description": "ChatGPT Web Instant"
+        },
+        {
+          "effort": "medium",
+          "description": "ChatGPT Web Medium Thinking"
+        },
+        {
+          "effort": "high",
+          "description": "ChatGPT Web High Thinking"
+        }
+      ],
+      "contextWindow": 90000,
+      "autoCompact": 80000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "compHash": "chatgpt-web-unified-v1"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "providers": [
+    {
+      "id": "abliteration",
+      "displayName": "Abliteration.ai",
+      "kind": "openai-compatible",
+      "ownedBy": "abliteration",
+      "protocol": "openai-responses",
+      "baseUrl": "https://api.abliteration.ai/v1",
+      "credential": {
+        "environment": [
+          "ABLITERATION_API_KEY"
+        ],
+        "file": "abliteration-api-key.secret",
+        "legacyFiles": [],
+        "keychainServices": [
+          "codex-router-abliteration"
+        ],
+        "prompt": "Abliteration.ai API key",
+        "label": "Abliteration.ai API key"
+      }
+    }
+  ]
+}

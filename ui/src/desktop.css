@@ -1,0 +1,101 @@
+/* One window toolbar, a material sidebar and grouped content on macOS. */
+:root {
+  --sidebar-width: 216px;
+  --surface-1: #f5f5f7;
+  --surface-2: #ededf0;
+  --ink-faint: #696970;
+  --ink-subtle: #5c5c64;
+  --line: #dedee2;
+  --accent: #006bd6;
+  --accent-soft: #e4f0ff;
+  --window: #f5f5f7;
+  --selection: #087afa;
+}
+:root.dark {
+  --surface-0: #29292c;
+  --surface-1: #222225;
+  --surface-2: #353539;
+  --surface-3: #404044;
+  --window: #1d1d20;
+  --line: #414145;
+  --line-strong: #515156;
+  --ink-strong: #f6f6f7;
+  --ink-subtle: #bdbdc4;
+  --ink-faint: #acacb4;
+  --accent: #63afff;
+  --accent-soft: #223b58;
+  --selection: #086bd6;
+}
+body:has(.native-titlebar), .native-titlebar.app-shell { background: transparent; }
+.native-titlebar .app-sidebar { background: color-mix(in srgb, var(--surface-1) 74%, transparent); }
+.native-titlebar .sidebar-window-row { background: transparent; }
+.app-sidebar { border-color: color-mix(in srgb, var(--line) 75%, transparent); }
+.app-main, .native-titlebar .titlebar { background: var(--window); }
+.titlebar, .native-titlebar .titlebar { padding-inline: 24px 16px; border-bottom: 0; color: var(--ink); }
+.title-tabs h1 { font-size: 15px; font-weight: 630; margin: 0; color: var(--ink-strong); letter-spacing: -.025em; }
+.title-refresh, .sidebar-toggle, .sidebar-search-toggle { color: var(--ink-subtle); }
+.router-wordmark { padding: 8px 12px 12px 15px; }
+.router-wordmark strong { font-family: inherit; font-size: 14px; font-weight: 640; letter-spacing: -.025em; }
+.router-logo { width: 25px; height: 25px; border-radius: 6px; }
+.primary-nav { gap: 2px; padding-inline: 10px; }
+.primary-nav button { color: var(--ink-strong); min-height: 32px; border-radius: 7px; padding-inline: 10px; }
+.primary-nav strong { font-size: 13px; font-weight: 450; }
+.primary-nav button svg { color: var(--accent); width: 16px; height: 16px; }
+.primary-nav button.is-active { color: white; background: var(--selection); }
+.primary-nav button.is-active svg { color: inherit; }
+.primary-nav button.is-active strong { font-weight: 560; }
+.nav-entry[data-view="models"]::before, .nav-entry[data-view="settings"]::before {
+  content: ""; height: 1px; margin: 9px 9px; background: var(--line);
+}
+.sidebar-health strong { font-size: 12px; }
+.sidebar-health small { font-size: 11px; }
+.page-scroll, .page-scroll.page-scroll-models { padding: 12px 24px 38px; gap: 16px; }
+.page-scroll > * { max-width: 1120px; }
+.page-stack,.providers-models-page { gap: 16px; }
+.panel-section,.dashboard-page .db-summary-grid,.pm-connections {
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+}
+.panel-section { padding: 17px 19px; }
+.panel-section.service-health-panel, .panel-section.pm-model-catalog { padding: 0; }
+.section-heading { margin-bottom: 12px; }
+.section-heading h2, .dashboard-page .db-token-activity-heading h2 { font-size: 15px; font-weight: 610; letter-spacing: -.015em; }
+.section-heading p, .page-header .page-description { font-size: 12px; line-height: 1.45; }
+.page-header .page-description { margin: 0; }
+.dashboard-page .db-summary-grid { display: flex; flex-wrap: wrap; gap: 1px; }
+.dashboard-page .db-summary-cell { flex: 1 1 154px; min-height: 105px; padding: 15px 16px; position: relative; }
+.dashboard-page .db-summary-label { font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--ink-subtle); }
+.dashboard-page .db-summary-label svg { width: 14px; height: 14px; }
+.dashboard-page .db-summary-value { font-size: 23px; font-weight: 610; margin-top: 7px; letter-spacing: -.035em; }
+.dashboard-page .db-summary-detail { font-size: 11.5px; line-height: 1.35; }
+.dashboard-page .db-summary-link { position: absolute; top: 12px; right: 12px; margin: 0; font-size: 0; }
+.dashboard-page .db-summary-link svg { width: 13px; height: 13px; }
+.dashboard-page .db-history summary { cursor: pointer; color: var(--ink); font-size: 13px; padding: 8px 3px 14px; font-weight: 550; }
+.dashboard-page .db-traffic-grid { gap: 0; }
+.dashboard-page .db-traffic-panel .empty-state { min-height: 166px; }
+.dashboard-page .db-traffic-panel .empty-state p { font-size: 12px; }
+.dashboard-page .db-traffic-panel .empty-state strong { font-size: 14px; }
+.dashboard-page .db-traffic-actions button, .dashboard-page .db-panel-note { font-size: 11.5px; }
+.settings-columns { grid-template-columns: minmax(0,1fr); gap: 16px; max-width: 780px; }
+.settings-columns .page-stack { align-content: start; }
+.settings-columns .setting-row { padding-block: 12px; align-items: center; }
+.setting-row strong, .pm-family-main strong { font-size: 13px; font-weight: 520; }
+.setting-row small,.pm-family-main small,.pm-connections-label small,.pm-results-count { font-size: 11.5px; line-height: 1.4; }
+.setting-row select { width: auto; max-width: 235px; min-width: 148px; font-size: 12px; }
+.pm-connections { padding: 14px 16px; }
+.pm-connections-label strong,.pm-chip,.pm-model-toolbar .search-field input { font-size: 12px; }
+.pm-model-toolbar .search-field { flex: 1; width: auto; max-width: none; background: var(--surface-1); border-radius: 8px; }
+.pm-family-summary { min-height: 60px; padding-inline: 16px; }
+.pm-family-row:last-child { border-bottom: none; }
+.pm-family-state { font-size: 11px; }
+.toggle > span { width: 32px; height: 19px; background: #9999a0; border: 0; padding: 2px; }
+.toggle > span i, .toggle input:checked + span i { width: 15px; height: 15px; background: white; box-shadow: 0 1px 2px #0003; }
+.toggle input:checked + span { background: var(--selection); }
+.toggle input:focus-visible + span { outline: 3px solid color-mix(in srgb,var(--accent) 45%,transparent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .app-shell,.toggle > span,.toggle > span i { transition: none; } }
+@media (prefers-reduced-transparency: reduce) { .native-titlebar .app-sidebar { background: var(--surface-1); } }
+.button-primary { border-color: transparent; background: var(--selection); color: white; }
+.button, .setting-row select, .settings-actions input { min-height: 28px; font-size: 12px; border-radius: 7px; }
+.dashboard-page .db-event-list strong { font-size: 12px; }
+.dashboard-page .db-event-list small { font-size: 11px; }
+.dashboard-page .db-event-status .badge { text-transform: none; font-size: 11px; letter-spacing: 0; }

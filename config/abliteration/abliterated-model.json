@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "slug": "abliteration/abliterated-model",
+      "gatewayModel": "abliteration-abliterated-model",
+      "upstreamModel": "abliterated-model",
+      "provider": "abliteration",
+      "listed": true,
+      "displayName": "Abliterated Model (Abliteration.ai)",
+      "description": "Abliteration.ai's multimodal reasoning model through the OpenAI Responses API.",
+      "priority": 18,
+      "defaultEffort": "high",
+      "reasoningLevels": [
+        {
+          "effort": "minimal",
+          "description": "Fastest reasoning"
+        },
+        {
+          "effort": "low",
+          "description": "Quick reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Balanced reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "Deep reasoning"
+        },
+        {
+          "effort": "xhigh",
+          "description": "Maximum reasoning"
+        }
+      ],
+      "contextWindow": 262144,
+      "autoCompact": 235000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "searchTool": {
+        "mode": "hosted"
+      },
+      "supportsReasoningSummaries": true,
+      "defaultReasoningSummary": "auto",
+      "supportsParallelToolCalls": true,
+      "supportsApplyPatchTool": false,
+      "compHash": "abliteration-abliterated-model-v1"
+    }
+  ]
+}

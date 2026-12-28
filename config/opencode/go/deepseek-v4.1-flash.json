@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "slug": "opencode-go/deepseek-v4.1-flash",
+      "gatewayModel": "opencode-go-deepseek-v4-1-flash",
+      "upstreamModel": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "listed": true,
+      "displayName": "DeepSeek V4.1 Flash (OpenCode Go)",
+      "description": "DeepSeek V4.1 Flash through the OpenCode Go subscription.",
+      "priority": 37,
+      "defaultEffort": "high",
+      "reasoningLevels": [
+        { "effort": "high", "description": "Deep reasoning" },
+        { "effort": "max", "description": "Maximum reasoning depth" }
+      ],
+      "contextWindow": 1000000,
+      "autoCompact": 850000,
+      "inputModalities": ["text", "image"],
+      "requestProfile": "auto-tool-choice",
+      "compHash": "opencode-go-deepseek-v4-1-flash-v1"
+    }
+  ]
+}

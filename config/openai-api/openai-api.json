@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "providers": [
+    {
+      "id": "openai-api",
+      "displayName": "OpenAI API",
+      "kind": "openai-compatible",
+      "ownedBy": "openai",
+      "protocol": "openai-responses",
+      "baseUrl": "https://api.openai.com/v1",
+      "baseUrlEnv": "OPENAI_API_BASE_URL",
+      "credential": {
+        "environment": [
+          "OPENAI_API_KEY"
+        ],
+        "file": "openai-api-key.secret",
+        "legacyFiles": [],
+        "keychainServices": [
+          "codex-router-openai-api"
+        ],
+        "prompt": "OpenAI API key",
+        "label": "OpenAI API key"
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "providers": [
+    {
+      "id": "bedrock",
+      "displayName": "Amazon Bedrock",
+      "kind": "openai-compatible",
+      "ownedBy": "amazon",
+      "protocol": "openai-responses",
+      "baseUrl": "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+      "baseUrlEnv": "BEDROCK_BASE_URL",
+      "credential": {
+        "environment": ["AWS_BEARER_TOKEN_BEDROCK"],
+        "file": "bedrock-api-key.secret",
+        "legacyFiles": [],
+        "keychainServices": ["codex-router-bedrock"],
+        "prompt": "Amazon Bedrock API key"
+      }
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "slug": "abliteration/abliterated-model-large",
+      "gatewayModel": "abliteration-abliterated-model-large",
+      "upstreamModel": "abliterated-model-large",
+      "provider": "abliteration",
+      "listed": true,
+      "displayName": "Abliterated Model Large (Abliteration.ai)",
+      "description": "Abliteration.ai's GLM-5.2-derived large reasoning model through the OpenAI Responses API.",
+      "priority": 20,
+      "defaultEffort": "high",
+      "reasoningLevels": [
+        {
+          "effort": "high",
+          "description": "Deep reasoning"
+        },
+        {
+          "effort": "max",
+          "description": "Maximum reasoning"
+        }
+      ],
+      "contextWindow": 1000000,
+      "autoCompact": 900000,
+      "inputModalities": [
+        "text"
+      ],
+      "searchTool": {
+        "mode": "hosted"
+      },
+      "supportsReasoningSummaries": true,
+      "defaultReasoningSummary": "auto",
+      "supportsParallelToolCalls": true,
+      "supportsApplyPatchTool": false,
+      "compHash": "abliteration-abliterated-model-large-v1"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+[package]
+name = "codex-switch"
+version = "1.0.1"
+license = "MIT"
+description = "A native macOS model switcher and local gateway for Codex"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+toml_edit = {version="0.22", default-features=false, features=["parse","display"]}
+base64="0.22"
+axum = "0.8"
+bytes = "1"
+chrono = {version="0.4", default-features=false, features=["clock"]}
+futures-util = "0.3"
+reqwest = {version="0.12", default-features=false, features=["native-tls","stream","json"]}
+serde = {version="1",features=["derive"]}
+serde_json = {version="1", features=["raw_value"]}
+subtle = "2"
+sha2="0.10"
+zstd="0.14"
+tokio = {version="1",features=["macros","process","rt-multi-thread","signal","fs","io-util","net","time","sync"]}
+tower-http = {version="0.6",features=["decompression-gzip","decompression-zstd"]}
+uuid = {version="1", features=["v4"]}
+async-stream = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-web-kit = {version="0.3.2",default-features=false,features=["std","objc2-app-kit","objc2-core-foundation","WKWebView","WKWebViewConfiguration","WKUserContentController","WKScriptMessageHandler","WKScriptMessage","WKFrameInfo","WKNavigation","block2"]}
+security-framework = "3.7"
+dispatch2 = { version="0.3", default-features=false, features=["std","objc2"] }
+objc2 = "0.6"
+objc2-foundation = {version="0.3",default-features=false,features=["std","NSString","NSURL","NSURLRequest","NSObject","NSThread","NSNotification","NSRunLoop","NSDate"]}
+objc2-app-kit = {version="0.3", default-features=false, features=["std","NSApplication","NSMenu","NSMenuItem","NSStatusBar","NSStatusItem","NSStatusBarButton","NSButton","NSControl","NSView","NSResponder","NSRunningApplication","NSWindow","NSTextField","NSScrollView","NSText","NSTextView","NSPanel","NSAlert","NSStackView","NSGraphics","NSCell","objc2-core-foundation","NSSearchField","NSSegmentedControl","NSFont","NSColor","NSBox","NSClipView","NSImage","NSScreen","NSEvent","NSParagraphStyle","NSProgressIndicator","NSImageView","NSShadow"]}
+[dev-dependencies]
+tempfile="3"
+[profile.release]
+strip=true
+lto="thin"
+codegen-units=4

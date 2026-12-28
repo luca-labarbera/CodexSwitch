@@ -1,0 +1,147 @@
+use crate::catalog::{Catalog, read};
+use axum::http::{HeaderMap, StatusCode};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde_json::Value;
+use subtle::ConstantTimeEq;
+
+pub fn leaf<'a>(path: &'a str, caller: &str) -> Option<&'a str> {
+    let (candidate, route) = path.strip_prefix("/_codex-router/")?.split_once('/')?;
+    bool::from(candidate.as_bytes().ct_eq(caller.as_bytes())).then_some(route)
+}
+fn claims(token: &str) -> Option<Value> {
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?).ok()
+}
+
+pub(crate) fn session(path: &std::path::Path) -> Option<(String, Option<String>)> {
+    profile_session(path, None)
+}
+
+fn profile_session(
+    path: &std::path::Path,
+    supplied: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let auth = read(path).ok()?;
+    let tokens = &auth["tokens"];
+    let token = tokens["access_token"].as_str()?;
+    let saved = claims(token)?;
+    let account = tokens["account_id"].as_str();
+    let now = chrono::Utc::now().timestamp();
+    // Only the same Codex login can supersede the selected profile's snapshot.
+    if let Some(new) = supplied.filter(|s| *s != token)
+        && let Some(live) = claims(new)
+        && live["exp"].as_i64().is_some_and(|exp| exp > now)
+        && matches!((live["iat"].as_i64(), saved["iat"].as_i64()), (Some(a), Some(b)) if a > b)
+        && ["session_id", "sub"].iter().all(|k| {
+            saved[k]
+                .as_str()
+                .is_some_and(|v| !v.is_empty() && live[k] == v)
+        })
+        && account.is_some_and(|id| {
+            !id.is_empty() && live["https://api.openai.com/auth"]["chatgpt_account_id"] == id
+        })
+    {
+        return Some((format!("Bearer {new}"), account.map(str::to_owned)));
+    }
+    (saved["exp"].as_i64()? > now).then(|| (format!("Bearer {token}"), account.map(str::to_owned)))
+}
+
+pub fn native(
+    c: &Catalog,
+    headers: &HeaderMap,
+    pool: &crate::pool::Pool,
+) -> Result<(HeaderMap, bool, Option<String>), StatusCode> {
+    let missing = StatusCode::UNAUTHORIZED;
+    let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+    let mut out = HeaderMap::new();
+    for name in [
+        "openai-beta",
+        "originator",
+        "session_id",
+        "session-id",
+        "thread-id",
+        "x-client-request-id",
+        "x-codex-beta-features",
+        "x-codex-installation-id",
+        "x-codex-parent-thread-id",
+        "x-codex-turn-metadata",
+        "x-codex-turn-state",
+        "x-codex-window-id",
+        "x-oai-attestation",
+        "x-openai-subagent",
+        "x-responsesapi-include-timing-metrics",
+    ] {
+        if let Some(h) = headers.get(name) {
+            out.insert(name, h.clone());
+        }
+    }
+    let supplied = headers
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.split_once(' '))
+        .filter(|(kind, v)| {
+            kind.eq_ignore_ascii_case("bearer")
+                && !v.trim().is_empty()
+                && v.trim() != c.caller
+                && v.trim() != c.internal
+        });
+    let discovery = crate::catalog::keys::discovery(&c.dir)
+        && read(&c.dir.join("discovery-mode.json"))
+            .ok()
+            .is_some_and(|s| s["discovery"] == "enabled");
+    let mut pair = None;
+    let mut account = None;
+    if let Some((_, bearer)) = supplied
+        && discovery
+    {
+        let state = read(&c.dir.join("chatgpt-account-pool.json")).unwrap_or_default();
+        let policy = &state["policy"];
+        let profile = read(&c.dir.join("chatgpt-profile-switch.json")).unwrap_or_default();
+        let pin = if profile["pending"] == true {
+            Some(profile["desired"].as_str().ok_or(unavailable)?)
+        } else {
+            None
+        };
+        if pin.is_some() || policy["enabled"] == true {
+            let (id, credentials) = pool
+                .select(&state, pin, headers, |id| {
+                    profile_session(
+                        &c.dir.join("chatgpt-accounts").join(id).join("auth.json"),
+                        Some(bearer.trim()),
+                    )
+                })
+                .ok_or(unavailable)?;
+            account = Some(id);
+            pair = Some(credentials);
+        }
+    }
+    if let Some((_, token)) = supplied {
+        if pair.is_none() {
+            pair = Some((
+                format!("Bearer {}", token.trim()),
+                headers
+                    .get("chatgpt-account-id")
+                    .and_then(|x| x.to_str().ok())
+                    .map(str::to_owned),
+            ))
+        }
+    } else if discovery {
+        let marker = read(&c.dir.join("native-session-consent.json")).unwrap_or_default();
+        if std::env::var("CODEX_ROUTER_NATIVE_SESSION_FALLBACK").map_or(
+            marker["version"] == 1 && marker["sharing"] == "enabled",
+            |v| v == "1",
+        ) {
+            let path = if crate::catalog::keys::host(&c.dir) {
+                c.dir.parent().ok_or(missing)?.join("auth.json")
+            } else {
+                c.dir.join("isolated-home/.codex/auth.json")
+            };
+            pair = session(&path);
+        }
+    }
+    let (token, id) = pair.ok_or(missing)?;
+    out.insert("authorization", token.parse().map_err(|_| missing)?);
+    if let Some(id) = id {
+        out.insert("chatgpt-account-id", id.parse().map_err(|_| missing)?);
+    }
+    Ok((out, supplied.is_none(), account))
+}

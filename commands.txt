@@ -1,0 +1,28 @@
+Codex Switch
+  connect | disconnect                Manage the Codex connection on port 4202
+  balances                            Query supported providers for reported balances
+  init                                Create missing state files without enabling discovery
+  check | models | usage | stats [days]
+  providers [id on|off]               Manage provider families
+  picker [slug on|off]                Manage visible external models
+  publish                             Update existing client catalogs
+  discover provider                   Request the provider's model list
+  add provider model                  Register a model from its catalog
+  settings [external|native|failover on|off]
+  discovery [on|off]                  Allow credential discovery
+  keychain provider status|set|delete Read key value from private stdin for set
+  accounts list|add label|login id|select id|pause id|resume id|remove id --yes
+  accounts mode off|switch|pool
+  accounts strategy quota|fill-first|round-robin
+  oauth kimi-oauth|grok-oauth|antigravity-oauth|devin-cli status|login|refresh
+  local local|lmstudio list|load|unload|benchmark|publish [model]
+  local local pull model
+  local local remove model --yes
+  vision status|off|model=slug|ollama-tag
+  preview                             Open a read-only window
+  serve [port]                        Loopback only, default 14202
+  app [port]                          Server, menu bar and settings
+  background [port]                   Server and menu bar
+  service plan|install|start|stop|restart|status [port]
+Use CODEX_SWITCH_STATE for a separate state directory.
+  replay-stats                        Read a Responses JSON body on stdin, print only upload sizes and omission counts
