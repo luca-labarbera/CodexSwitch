@@ -255,7 +255,7 @@ impl Drop for Turn {
             row["imageBytesSaved"] = json!(self.images.saved);
         }
         let u = &self.usage;
-        let fields = json!({"at":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true),"meteringVersion":1,"durationMs":self.start.elapsed().as_millis(),"status":self.status,"inputTokens":u.input,"outputTokens":u.output,"cachedInputTokens":u.cached,"totalTokens":u.input.saturating_add(u.output),"responseStartMs":self.response_ms,"firstTokenMs":self.first_ms,"toolResultBytesSaved":self.saved,"omittedAudio":self.omitted});
+        let fields = json!({"at":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true),"meteringVersion":1,"durationMs":self.start.elapsed().as_millis(),"status":self.status,"inputTokens":u.input,"outputTokens":u.output,"cachedInputTokens":u.cached,"totalTokens":u.input.saturating_add(u.output),"responseStartMs":self.response_ms,"firstTokenMs":self.first_ms,"toolResultBytesSaved":self.saved,"omittedAudio":self.omitted+self.images.audio});
         row.as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());

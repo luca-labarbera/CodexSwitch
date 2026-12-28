@@ -207,7 +207,15 @@ async fn handle(State(app): State<Arc<App>>, req: Request) -> Response {
     {
         Ok(Ok(b)) => b,
         Ok(Err(status)) => {
-            return err(status.as_u16(), "Invalid, oversized or busy request body");
+            let message = match status {
+                StatusCode::PAYLOAD_TOO_LARGE if leaf.starts_with("responses") => {
+                    "History exceeds 1 GiB or retained input exceeds 256 MiB. Compact the chat or reduce attachments."
+                }
+                StatusCode::PAYLOAD_TOO_LARGE => "Request exceeds 256 MiB.",
+                StatusCode::SERVICE_UNAVAILABLE => "Router memory budget busy. Retry shortly.",
+                _ => "Invalid request body",
+            };
+            return err(status.as_u16(), message);
         }
         Err(_) => return err(408, "Request timeout"),
     };

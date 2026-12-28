@@ -1942,3 +1942,71 @@ env_key="FIXTURE_KEY"
         assert_eq!(rows[0]["status"], 200);
     }
 }
+#[tokio::test]
+async fn oversized_history_streams_under_a_small_memory_budget() {
+    let audio = "a".repeat(1024 * 1024);
+    let row = bytes::Bytes::from(format!(
+        r#"{{"role":"user","content":[{{"type":"input_audio","audio_url":"data:audio/x;base64,{audio}"}}]}},{{"role":"assistant","content":"ok"}},"#
+    ));
+    let head = bytes::Bytes::from_static(br#"{"model":"gpt-6.3-astra","input":["#);
+    let tail = bytes::Bytes::from_static(
+        br#"{"role":"user","content":[{"type":"input_audio","audio_url":"latest"}]}]}"#,
+    );
+    let chunks = std::iter::once(head)
+        .chain(std::iter::repeat_n(row, 257))
+        .chain([tail])
+        .map(Ok::<_, std::io::Error>);
+    let (result, _, stats) = transport::Budget::new(4 * 1024 * 1024)
+        .receive(Body::from_stream(futures_util::stream::iter(chunks)), true)
+        .await
+        .unwrap();
+    let v: Value = serde_json::from_slice(&result).unwrap();
+    assert_eq!(v["input"].as_array().unwrap().len(), 515);
+    assert_eq!(stats.audio, 257);
+    assert_eq!(v["input"][0]["content"][0], bridge::omitted_audio());
+    assert_eq!(v["input"][514]["content"][0]["audio_url"], "latest");
+    assert_eq!(stats.count, 0);
+}
+
+#[tokio::test]
+async fn wire_history_over_256_mib_keeps_last_tool_image() {
+    let item = bytes::Bytes::from(format!(
+        r#"{{"type":"custom_tool_call"}},{{"type":"custom_tool_call_output","output":[{{"type":"input_image","image_url":"data:image/png;base64,{}"}}]}}"#,
+        "A".repeat(1024 * 1024)
+    ));
+    let head = bytes::Bytes::from_static(br#"{"input":["#);
+    let tail = bytes::Bytes::from_static(br#"]}"#);
+    let chunks = std::iter::once(head)
+        .chain(
+            std::iter::repeat_n(item.clone(), 256)
+                .flat_map(|img| [img, bytes::Bytes::from_static(b",")]),
+        )
+        .chain([item.clone(), tail])
+        .map(Ok::<_, std::io::Error>);
+    let (result, _, stats) = transport::Budget::new(4 * 1024 * 1024)
+        .receive(Body::from_stream(futures_util::stream::iter(chunks)), true)
+        .await
+        .unwrap();
+    assert_eq!(stats.count, 256);
+    assert!(result[..result.len() - 2].ends_with(&item));
+}
+
+#[test]
+fn interleaved_history_preserves_current_audio_and_user_images() {
+    let audio = json!({"type":"input_audio","audio_url":"a".repeat(800)});
+    let img = json!({"type":"input_image","image_url":format!("data:image/png;base64,{}","a".repeat(1100000))});
+    let body = json!({"input":[{"type":"function_call_output","output":[audio,img,audio]},{"role":"assistant"},{"type":"custom_tool_call_output","output":[audio,img]},{"role":"user","content":[img,audio]}]});
+    let mut expected = body.clone();
+    expected["input"][0]["output"][1] = json!({"type":"input_text","text":"[Earlier tool image omitted after use. Reopen the source to inspect it again.]"});
+    bridge::trim_history(&mut expected, false);
+    let mut upload = image_replay::Upload::default();
+    let mut buf = bytes::BytesMut::new();
+    for chunk in body.to_string().as_bytes().chunks(8191) {
+        buf.extend_from_slice(chunk);
+        upload.scan(&mut buf).unwrap();
+    }
+    assert_eq!(upload.stats.audio, 2);
+    assert_eq!(upload.stats.count, 1);
+    let actual: Value = serde_json::from_slice(&buf).unwrap();
+    assert!(actual == expected);
+}

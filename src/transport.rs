@@ -6,6 +6,8 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const BLOCK: usize = 64 * 1024;
+// Bound work on decompressed input independently of the retained history.
+const MAX_HISTORY: usize = 1024 * 1024 * 1024;
 const MAX_REQUEST: usize = 256 * 1024 * 1024;
 #[derive(Clone)]
 pub struct Budget(Arc<Semaphore>);
@@ -53,7 +55,7 @@ impl Budget {
             for part in chunk.chunks(BLOCK) {
                 received = received
                     .checked_add(part.len())
-                    .filter(|n| *n <= MAX_REQUEST)
+                    .filter(|n| *n <= MAX_HISTORY && collected.len() + part.len() <= MAX_REQUEST)
                     .ok_or(StatusCode::PAYLOAD_TOO_LARGE)?;
                 let blocks = (collected.len() + part.len()).div_ceil(BLOCK);
                 if blocks > reservation.num_permits() {

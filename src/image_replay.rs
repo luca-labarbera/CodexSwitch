@@ -1,4 +1,4 @@
-//! Limit repeated uploads of inline tool images. Work on borrowed JSON spans
+//! Limit repeated uploads of old audio and inline tool images. Work on borrowed JSON spans
 //! before building a provider-specific request or invoking a vision reader.
 use anyhow::{Result, ensure};
 use bytes::Bytes;
@@ -11,6 +11,7 @@ const RECEIPT:&[u8]=br#"{"type":"input_text","text":"[Earlier tool image omitted
 #[derive(Default, Clone, Copy)]
 pub struct Stats {
     pub count: usize,
+    pub audio: usize,
     pub saved: usize,
 }
 #[derive(Deserialize)]
@@ -21,6 +22,8 @@ struct Entry<'a> {
     role: String,
     #[serde(borrow)]
     output: Option<&'a RawValue>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
 }
 #[derive(Deserialize)]
 struct Part<'a> {
@@ -120,7 +123,14 @@ pub fn reduce(bytes: Bytes) -> Result<(Bytes, Stats)> {
         cursor = end;
     }
     out.extend_from_slice(&bytes[cursor..]);
-    Ok((out.into(), Stats { count, saved }))
+    Ok((
+        out.into(),
+        Stats {
+            count,
+            saved,
+            audio: 0,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -171,6 +181,10 @@ mod tests {
 // Scan the outer input array as the network delivers it. Only a complete,
 // independently parsed output can become a candidate for replacement. Keep
 // the last batch, plus the small history until the original threshold is met.
+enum Media {
+    Audio,
+    Image,
+}
 #[derive(Default)]
 pub struct Upload {
     depth: usize,
@@ -182,10 +196,11 @@ pub struct Upload {
     input: bool,
     start: usize,
     scanned: usize,
-    previous: Vec<(usize, usize)>,
-    batch: Vec<(usize, usize)>,
+    pending: Vec<(usize, usize, Media)>,
+    boundary: usize,
+    has_audio: bool,
     total: usize,
-    has_image: bool,
+
     pub stats: Stats,
 }
 impl Upload {
@@ -229,30 +244,7 @@ impl Upload {
                     ensure!(self.depth <= 128, "nested JSON limit");
                 }
                 b',' | b']' if self.input && self.depth == 2 => {
-                    self.item(&buf[self.start..i])?;
-                    if self.total > THRESHOLD && !self.previous.is_empty() && self.has_image {
-                        // Compact in-place once per batch. Only the current chunk and the
-                        // surviving tail are moved. Offsets always refer to the current buffer.
-                        let mut cursor = self.previous[0].0;
-                        let mut src = cursor;
-                        for (a, b) in self.previous.drain(..) {
-                            buf.copy_within(src..a, cursor);
-                            cursor += a - src;
-                            buf[cursor..cursor + RECEIPT.len()].copy_from_slice(RECEIPT);
-                            cursor += RECEIPT.len();
-                            src = b;
-                            self.stats.count += 1;
-                        }
-                        let delta = src - cursor;
-                        buf.copy_within(src.., cursor);
-                        buf.truncate(buf.len() - delta);
-                        for (a, b) in &mut self.batch {
-                            *a -= delta;
-                            *b -= delta;
-                        }
-                        self.stats.saved += delta;
-                        self.scanned -= delta;
-                    }
+                    self.item(buf, i)?;
                     self.start = self.scanned;
                     if b == b']' {
                         self.input = false;
@@ -274,7 +266,8 @@ impl Upload {
         }
         Ok(())
     }
-    fn item(&mut self, raw: &[u8]) -> Result<()> {
+    fn item(&mut self, buf: &mut bytes::BytesMut, end: usize) -> Result<()> {
+        let raw = &buf[self.start..end];
         let Ok(entry) = serde_json::from_slice::<Entry>(raw) else {
             return Ok(());
         };
@@ -288,30 +281,94 @@ impl Upload {
                     | "computer_call"
             )
         {
-            self.previous.append(&mut self.batch);
-            self.has_image = false;
+            // Audio becomes redundant only after a later assistant action.
+            if self.has_audio {
+                self.compact(buf, Media::Audio);
+                self.has_audio = false;
+            }
+            self.boundary = self.pending.len();
             return Ok(());
         }
-        if !matches!(
+        let tool = matches!(
             entry.kind.as_str(),
             "function_call_output" | "custom_tool_call_output"
-        ) {
-            return Ok(());
-        }
-        let Some(output) = entry.output.filter(|o| o.get().starts_with('[')) else {
+        );
+        let parts = if tool {
+            entry.output
+        } else if entry.role == "user" {
+            entry.content
+        } else {
+            None
+        };
+        let Some(parts) = parts.filter(|v| v.get().starts_with('[')) else {
             return Ok(());
         };
-        let parts: Vec<&RawValue> = serde_json::from_str(output.get())?;
-        for part in parts.into_iter().filter(|v| inline(v)) {
+        let mut new_image = false;
+        for part in serde_json::from_str::<Vec<&RawValue>>(parts.get())? {
             let src = part.get();
-            self.has_image = true;
-            self.total += src.len();
-            if src.len() > RECEIPT.len() {
-                let off = src.as_ptr() as usize - raw.as_ptr() as usize;
-                self.batch
-                    .push((self.start + off, self.start + off + src.len()));
-            }
+            let kind = if tool && inline(part) {
+                new_image = true;
+                self.total += src.len();
+                if src.len() <= RECEIPT.len() {
+                    continue;
+                }
+                Media::Image
+            } else if src.len() > AUDIO_RECEIPT.len()
+                && src.contains("input_audio")
+                && serde_json::from_str::<Part>(src).is_ok_and(|p| p.kind == "input_audio")
+            {
+                self.has_audio = true;
+                Media::Audio
+            } else {
+                continue;
+            };
+            let start = src.as_ptr() as usize - buf.as_ptr() as usize;
+            self.pending.push((start, start + src.len(), kind));
+        }
+        if new_image && self.total > THRESHOLD && self.boundary > 0 {
+            self.compact(buf, Media::Image);
+            self.boundary = 0;
         }
         Ok(())
     }
+    fn compact(&mut self, buf: &mut bytes::BytesMut, kind: Media) {
+        let mut src = 0;
+        let mut removed = 0;
+        let mut index = 0;
+        self.pending.retain_mut(|(a, b, media)| {
+            let earlier = index < self.boundary;
+            index += 1;
+            let replacement = match (&kind, &*media) {
+                (Media::Image, Media::Image) if earlier => {
+                    self.stats.count += 1;
+                    self.stats.saved += *b - *a - RECEIPT.len();
+                    RECEIPT
+                }
+                (Media::Audio, Media::Audio) => {
+                    self.stats.audio += 1;
+                    AUDIO_RECEIPT.as_slice()
+                }
+                _ => {
+                    *a -= removed;
+                    *b -= removed;
+                    return true;
+                }
+            };
+            if removed != 0 {
+                buf.copy_within(src..*a, src - removed);
+            }
+            let dst = *a - removed;
+            buf[dst..dst + replacement.len()].copy_from_slice(replacement);
+            removed += *b - *a - replacement.len();
+            src = *b;
+            false
+        });
+        if removed > 0 {
+            buf.copy_within(src.., src - removed);
+            buf.truncate(buf.len() - removed);
+            self.scanned -= removed;
+        }
+    }
 }
+static AUDIO_RECEIPT: std::sync::LazyLock<Vec<u8>> =
+    std::sync::LazyLock::new(|| serde_json::to_vec(&crate::bridge::omitted_audio()).unwrap());

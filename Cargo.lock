@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "codex-switch"
-version = "1.0.8"
+version = "1.0.9"
 dependencies = [
  "anyhow",
  "async-stream",
