@@ -7,9 +7,9 @@
   Track usage and see how much of your limit is left while you work.
 </p>
 <p align="center">
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.7/Codex-Switch-1.0.7-arm64.dmg"><strong>Download DMG</strong></a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.8/Codex-Switch-1.0.8-arm64.dmg"><strong>Download DMG</strong></a>
   &nbsp; · &nbsp;
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.7/Codex-Switch-1.0.7-arm64.pkg">Get the PKG</a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.8/Codex-Switch-1.0.8-arm64.pkg">Get the PKG</a>
   &nbsp; · &nbsp;
   <a href="https://github.com/luca-labarbera/CodexSwitch/releases/latest">Release notes</a>
 </p>
@@ -54,7 +54,7 @@ Enable credential access in Settings to use saved keys and account profiles. New
 
 ## Build from source
 
-Install Xcode Command Line Tools, stable Rust and Node.js 22.12+ with npm. From the repository root run
+Install Xcode 26 or later (including the asset catalog compiler), stable Rust and Node.js 22.12+ with npm. From the repository root run
 
 ```sh
 npm --prefix ui ci

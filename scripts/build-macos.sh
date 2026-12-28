@@ -7,18 +7,21 @@ cargo build --release --locked -j 4
 mkdir -p dist
 work=$(mktemp -d "$PWD/target/icon.XXXXXX")
 trap 'rm -r "$work"' EXIT
-icons="$work/AppIcon.iconset"
-mkdir -p "$icons"
-for n in 16 32 128 256 512;do
- sips -s format png -z "$n" "$n" assets/Icon.png --out "$icons/icon_${n}x${n}.png" >/dev/null
- sips -s format png -z "$((2*n))" "$((2*n))" assets/Icon.png --out "$icons/icon_${n}x${n}@2x.png" >/dev/null
-done
-iconutil -c icns "$icons" -o "$work/AppIcon.icns"
+# Let macOS mask the original artwork once, including on the Dock and in Spotlight.
+mkdir -p "$work/Switch.icon/Assets" "$work/compiled"
+cp packaging/icon.json "$work/Switch.icon/"
+cp assets/Icon.png "$work/Switch.icon/Assets/"
+xcrun actool "$work/Switch.icon" --compile "$work/compiled" --platform macosx \
+  --minimum-deployment-target 13.0 --app-icon Switch \
+  --output-partial-info-plist "$work/icon.plist" --output-format human-readable-text
 app="$work/Codex Switch.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 ditto ui/dist "$app/Contents/Resources/ui"
 cp packaging/Info.plist "$app/Contents/"
-cp "$work/AppIcon.icns" LICENSE NOTICE.md "$app/Contents/Resources/"
+for key in CFBundleIconFile CFBundleIconName; do
+  plutil -insert "$key" -string "$(plutil -extract "$key" raw "$work/icon.plist")" "$app/Contents/Info.plist"
+done
+cp "$work/compiled/Switch.icns" "$work/compiled/Assets.car" LICENSE NOTICE.md "$app/Contents/Resources/"
 cp target/release/codex-switch "$app/Contents/MacOS/CodexSwitch"
 chmod 755 "$app/Contents/MacOS/CodexSwitch"
 plutil -lint "$app/Contents/Info.plist"
