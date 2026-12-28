@@ -2,13 +2,12 @@
 //! can fall back to HTTP. Once a frame is sent, never replay it here.
 use super::*;
 use anyhow::{Result, ensure};
-use axum::{
-    extract::{
-        FromRequestParts,
-        ws::{Message, WebSocket, WebSocketUpgrade},
-    },
-    http::request::Parts,
-};
+mod ingress;
+use axum::http::request::Parts;
+use hyper_util::rt::TokioIo;
+use ingress::Ingress;
+use tungstenite::protocol::Role;
+type Client = WebSocketStream<Ingress<TokioIo<hyper::upgrade::Upgraded>>>;
 use futures_util::SinkExt;
 use tokio::time::timeout;
 use tokio_tungstenite::{
@@ -17,11 +16,8 @@ use tokio_tungstenite::{
 };
 
 type Remote = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
-// Tungstenite buffers a complete frame before we can prune old audio and images.
-// Keep the original aggregate receive allowance (12 x 32 MiB).
 const CLIENT_LIMIT: usize = 96 * 1024 * 1024;
 const REMOTE_LIMIT: usize = 32 * 1024 * 1024;
-pub(super) const MAX_SOCKETS: usize = 384 * 1024 * 1024 / CLIENT_LIMIT;
 
 type Chat = [u8; 32];
 #[derive(Default)]
@@ -119,9 +115,16 @@ pub(super) async fn upgrade(app: Arc<App>, cat: Arc<Catalog>, mut parts: Parts) 
     let Some(route) = model_route(&cat, model) else {
         return fallback();
     };
-    let Ok(ws) = WebSocketUpgrade::from_request_parts(&mut parts, &()).await else {
+    let Some(upgrade) = parts.extensions.remove::<hyper::upgrade::OnUpgrade>() else {
         return fallback();
     };
+    let request = axum::http::Request::from_parts(parts, ());
+    let Ok(mut response) =
+        tungstenite::handshake::server::create_response_with_body(&request, Body::empty)
+    else {
+        return fallback();
+    };
+    let (parts, _) = request.into_parts();
     let Ok(slot) = app.sockets.clone().try_acquire_owned() else {
         return fallback();
     };
@@ -205,15 +208,18 @@ pub(super) async fn upgrade(app: Arc<App>, cat: Arc<Catalog>, mut parts: Parts) 
         substitute,
         model: model.into(),
     };
-    let mut response = ws
-        .max_frame_size(CLIENT_LIMIT)
-        .max_message_size(CLIENT_LIMIT)
-        .read_buffer_size(16384)
-        .write_buffer_size(0)
-        .on_upgrade(move |client| async move {
-            let _slot = slot;
-            let _ = session.relay(client, remote).await;
-        });
+    tokio::spawn(async move {
+        let _slot = slot;
+        let Ok(io) = upgrade.await else { return };
+        let reader = Ingress::new(TokioIo::new(io), session.app.ws_budget.clone());
+        let config = WebSocketConfig::default()
+            .max_frame_size(Some(CLIENT_LIMIT))
+            .max_message_size(Some(CLIENT_LIMIT))
+            .read_buffer_size(16384)
+            .write_buffer_size(0);
+        let client = WebSocketStream::from_raw_socket(reader, Role::Server, Some(config)).await;
+        let _ = session.relay(client, remote).await;
+    });
     for key in [
         "x-codex-turn-state",
         "x-request-id",
@@ -335,7 +341,7 @@ impl Session {
         Ok(status)
     }
 
-    async fn relay(mut self, mut client: WebSocket, mut remote: Remote) -> Result<()> {
+    async fn relay(mut self, mut client: Client, mut remote: Remote) -> Result<()> {
         let mut turn: Option<Turn> = None;
         let mut pending = false;
         let mut deadline = tokio::time::Instant::now() + Duration::from_secs(300);
@@ -345,24 +351,24 @@ impl Session {
                     if let Some(t)=turn.as_mut(){t.set_status(504)}
                     break
                 }
-                frame=client.recv()=>{
+                frame=client.next()=>{
                     let Some(frame)=frame else{break};
                     let frame=match frame {
                         Ok(frame)=>frame,
                         Err(err)=>{
-                            if matches!(err.into_inner().downcast_ref::<tungstenite::Error>(),Some(tungstenite::Error::Capacity(_))){
+                            if client.get_mut().rejected || matches!(err,tungstenite::Error::Capacity(_)){
                                 self.app.large_chats.remember(self.chat);
                             }
                             break
                         }
                     };
                     match frame{
-                        Message::Close(_)=>break,
-                        Message::Ping(_)|Message::Pong(_)=>continue,
+                        Up::Close(_)=>break,
+                        Up::Ping(_)|Up::Pong(_)=>continue,
                         _=>{}
                     }
                     let data=frame.into_data();
-                    let _reservation=self.app.budget.reserve_frame(data.len())?;
+                    let _reservation=client.get_mut().take_message();
                     let command:Command=serde_json::from_slice(&data)?;
                     if command.kind=="response.cancel" && pending {
                         timeout(SEND,remote.send(Up::Text(data.try_into()?))).await??;
@@ -390,7 +396,7 @@ impl Session {
                     };
                     let status=self.observe(&data,&mut turn)?;
                     if status.is_some(){pending=false}
-                    timeout(SEND,client.send(Message::Text(data.try_into()?))).await??;
+                    timeout(SEND,client.send(Up::Text(data.try_into()?))).await??;
                     if status.is_some_and(|s|s>=400){break}
                 }
             }

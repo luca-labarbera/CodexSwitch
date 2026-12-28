@@ -7,9 +7,9 @@
   Track usage and see how much of your limit is left while you work.
 </p>
 <p align="center">
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.6/Codex-Switch-1.0.6-arm64.dmg"><strong>Download DMG</strong></a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.7/Codex-Switch-1.0.7-arm64.dmg"><strong>Download DMG</strong></a>
   &nbsp; · &nbsp;
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.6/Codex-Switch-1.0.6-arm64.pkg">Get the PKG</a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.7/Codex-Switch-1.0.7-arm64.pkg">Get the PKG</a>
   &nbsp; · &nbsp;
   <a href="https://github.com/luca-labarbera/CodexSwitch/releases/latest">Release notes</a>
 </p>
@@ -41,6 +41,8 @@ Keep Codex Switch running while you chat. Closing the dashboard leaves the route
 ## Native GPT streaming
 
 Codex Switch can reuse a WebSocket connection for native GPT responses. Other providers use HTTP streaming. If a WebSocket cannot be opened, Codex can switch to HTTP before sending the prompt. The router never automatically resends a prompt after a WebSocket disconnect.
+
+Up to 12 WebSockets share a 512 MiB input budget. Idle connections reserve no message space. Each message can be up to 96 MiB before pruning. Extra connections use HTTP streaming. If a message exceeds the available budget, that chat switches to HTTP on its next connection attempt. The budget covers incoming WebSocket payloads only.
 
 New connections created by Codex Switch enable WebSocket support. For an existing setup, set `supports_websockets = true` in the active local provider section of `~/.codex/config.toml` and reopen Codex. Set it back to `false` to prefer HTTP.
 

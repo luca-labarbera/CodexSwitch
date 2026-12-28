@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "codex-switch"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -213,6 +213,8 @@ dependencies = [
  "chrono",
  "dispatch2",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

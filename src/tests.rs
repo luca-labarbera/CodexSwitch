@@ -1732,6 +1732,34 @@ mod websocket {
         assert!(meter::recent(&dir.path().join("usage-events.jsonl")).is_empty());
     }
     #[tokio::test]
+    async fn twelve_parallel_websockets_and_http_overflow() {
+        let (_dir, app, url) = server().await;
+        let mut clients = vec![];
+        for _ in 0..12 {
+            let (mut client, _) = connect_async(request(&url, MODEL)).await.unwrap();
+            client
+                .send(tungstenite::Message::text(
+                    json!({"type":"response.create","model":MODEL,"input":"wait"}).to_string(),
+                ))
+                .await
+                .unwrap();
+            client.next().await.unwrap().unwrap();
+            clients.push(client);
+        }
+        assert_eq!(app.health()["activity"]["activeCount"], 12);
+        let Err(tungstenite::Error::Http(r)) = connect_async(request(&url, MODEL)).await else {
+            panic!("expected HTTP fallback")
+        };
+        assert_eq!(r.status(), 426);
+        for c in &mut clients {
+            c.send(tungstenite::Message::text(r#"{"type":"response.cancel"}"#))
+                .await
+                .unwrap();
+            c.next().await.unwrap().unwrap();
+        }
+        assert_eq!(app.health()["activity"]["activeCount"], 0);
+    }
+    #[tokio::test]
     async fn native_reuse_warmup_and_account_switch() {
         let (dir, app, url) = server().await;
         let (mut client, reply) = connect_async(request(&url, MODEL)).await.unwrap();

@@ -7,16 +7,28 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const BLOCK: usize = 64 * 1024;
 const MAX_REQUEST: usize = 256 * 1024 * 1024;
+#[derive(Clone)]
 pub struct Budget(Arc<Semaphore>);
 impl Budget {
     pub fn new(limit: usize) -> Self {
         Self(Arc::new(Semaphore::new(limit.div_ceil(BLOCK))))
     }
-    pub fn reserve_frame(&self, size: usize) -> anyhow::Result<OwnedSemaphorePermit> {
-        Ok(self
-            .0
-            .clone()
-            .try_acquire_many_owned(size.div_ceil(BLOCK).try_into()?)?)
+    pub fn grow(&self, held: &mut Option<OwnedSemaphorePermit>, size: usize) -> bool {
+        let needed = size
+            .div_ceil(BLOCK)
+            .saturating_sub(held.as_ref().map_or(0, OwnedSemaphorePermit::num_permits));
+        if needed == 0 {
+            return true;
+        }
+        let Ok(more) = self.0.clone().try_acquire_many_owned(needed as u32) else {
+            return false;
+        };
+        if let Some(permit) = held {
+            permit.merge(more)
+        } else {
+            *held = Some(more)
+        }
+        true
     }
     #[cfg(test)]
     pub async fn read(&self, body: Body) -> Result<(Bytes, OwnedSemaphorePermit), StatusCode> {
