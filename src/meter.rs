@@ -187,6 +187,11 @@ impl Turn {
             }
         }
     }
+    pub fn websocket(&self) {
+        if let Some(row) = self.activity.lock().unwrap().active.get_mut(&self.id) {
+            row["transport"] = json!("websocket");
+        }
+    }
     pub fn phase(&self, stage: &str) {
         if let Some(r) = self.activity.lock().unwrap().active.get_mut(&self.id) {
             r["phase"] = json!(stage);

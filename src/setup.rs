@@ -96,7 +96,7 @@ pub fn connect(cat: &Catalog, enable: bool) -> Result<()> {
         p["base_url"] = value(url);
         p["wire_api"] = value("responses");
         p["requires_openai_auth"] = value(true);
-        p["supports_websockets"] = value(false);
+        p["supports_websockets"] = value(true);
         p["supports_standalone_web_search"] = value(true);
     } else {
         ensure!(
@@ -152,6 +152,7 @@ mod tests {
         connect(&c, true).unwrap();
         connect(&c, true).unwrap();
         let txt = fs::read_to_string(&p).unwrap();
+        assert!(txt.contains("supports_websockets = true"));
         assert!(txt.contains("codex-switch") && txt.contains("# hello"));
         fs::write(&p, txt.replace("key = 1", "key = 2")).unwrap();
         connect(&c, false).unwrap();

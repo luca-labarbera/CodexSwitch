@@ -1,3 +1,4 @@
+mod ws;
 use crate::{
     auth, bridge,
     catalog::{self, Catalog, Wire},
@@ -24,6 +25,7 @@ pub struct App {
     #[cfg(target_os = "macos")]
     pub usage: std::sync::OnceLock<crate::tray_usage::Cache>,
     pub activity: Shared,
+    sockets: Arc<Semaphore>,
     slots: Arc<Semaphore>,
     budget: crate::transport::Budget,
     priority: crate::transport::Budget,
@@ -48,6 +50,7 @@ impl App {
             budget: crate::transport::Budget::new(352 * 1024 * 1024),
             priority: crate::transport::Budget::new(32 * 1024 * 1024),
             light: Arc::new(Semaphore::new(4)),
+            sockets: Arc::new(Semaphore::new(12)),
             slots: Arc::new(Semaphore::new(12)),
             client: reqwest::Client::builder()
                 .no_proxy()
@@ -94,7 +97,7 @@ fn json_type(h: &HeaderMap) -> bool {
 }
 async fn handle(State(app): State<Arc<App>>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
-    let h = parts.headers;
+    let h = &parts.headers;
     let path = parts.uri.path();
     if parts.method == "GET" && path == "/health" {
         return Json(app.health()).into_response();
@@ -113,7 +116,7 @@ async fn handle(State(app): State<Arc<App>>, req: Request) -> Response {
             && h.get("upgrade")
                 .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
         {
-            return (StatusCode::UPGRADE_REQUIRED, [("connection", "close")]).into_response();
+            return ws::upgrade(app, snapshot, parts).await;
         }
         if leaf.trim_end_matches('/') == gemini::PREFIX {
             return gemini::list(cat);
@@ -173,7 +176,7 @@ async fn handle(State(app): State<Arc<App>>, req: Request) -> Response {
     {
         return err(404, "Unknown route");
     }
-    if !json_type(&h) {
+    if !json_type(h) {
         return err(415, "Expected application/json");
     }
     let small = h
@@ -256,12 +259,26 @@ async fn handle(State(app): State<Arc<App>>, req: Request) -> Response {
         app.clone(),
         cat,
         leaf,
-        h,
+        parts.headers,
         parts.uri.query(),
         (bytes, Some(images)),
         permit,
     )
     .await
+}
+fn resolve_model(cat: &Catalog, model: &str) -> String {
+    let aliases = catalog::read(&cat.dir.join("native-aliases.json")).unwrap_or_default();
+    if aliases["version"] == 1 && aliases["aliases"][model].is_string() {
+        bridge::text(&aliases["aliases"][model]).to_owned()
+    } else if model == "gpt-5.4-mini" {
+        catalog::read(&cat.dir.join("title-model-fallback.json"))
+            .ok()
+            .filter(|v| v["enabled"] == true && v["mode"] == "always")
+            .and_then(|v| v["model"].as_str().map(str::to_string))
+            .unwrap_or_else(|| model.to_owned())
+    } else {
+        model.to_owned()
+    }
 }
 async fn responses(
     app: Arc<App>,
@@ -292,18 +309,7 @@ async fn responses(
         _ => &envelope.model,
     }
     .to_owned();
-    let aliases = catalog::read(&cat.dir.join("native-aliases.json")).unwrap_or_default();
-    let target = if aliases["version"] == 1 && aliases["aliases"][&model].is_string() {
-        bridge::text(&aliases["aliases"][&model]).to_owned()
-    } else if model == "gpt-5.4-mini" {
-        catalog::read(&cat.dir.join("title-model-fallback.json"))
-            .ok()
-            .filter(|v| v["enabled"] == true && v["mode"] == "always")
-            .and_then(|v| v["model"].as_str().map(str::to_string))
-            .unwrap_or_else(|| model.clone())
-    } else {
-        model.clone()
-    };
+    let target = resolve_model(cat, &model);
     let Ok(route) = cat.route(&target, true) else {
         return err(400, "Model unavailable or missing credentials");
     };
@@ -365,6 +371,17 @@ pub(crate) struct Dispatch<'a> {
     query: Option<&'a str>,
     permit: Arc<tokio::sync::OwnedSemaphorePermit>,
 }
+fn native_scope(headers: &HeaderMap, id: Option<&str>) -> crate::quota::Scope {
+    if let Some(selected) = id {
+        crate::quota::scope("profile", selected.as_bytes())
+    } else {
+        let key = headers
+            .get("chatgpt-account-id")
+            .or_else(|| headers.get("authorization"))
+            .unwrap();
+        crate::quota::scope("native", key.as_bytes())
+    }
+}
 async fn attempt(
     ctx: &Dispatch<'_>,
     target: String,
@@ -421,15 +438,7 @@ async fn attempt(
                 return err(status.as_u16(), message);
             }
         };
-        let scope = if let Some(selected) = id.as_ref() {
-            crate::quota::scope("profile", selected.as_bytes())
-        } else {
-            let key = headers
-                .get("chatgpt-account-id")
-                .or_else(|| headers.get("authorization"))
-                .unwrap();
-            crate::quota::scope("native", key.as_bytes())
-        };
+        let scope = native_scope(&headers, id.as_deref());
         turn.bind_quota(
             scope,
             id.as_deref()
@@ -447,7 +456,16 @@ async fn attempt(
         turn.saved = plan.saved;
         turn.omitted = plan.omitted;
         let pieces = if leaf.starts_with("responses") {
-            plan.native(bytes, &target, compact, substitute)
+            plan.native(
+                bytes,
+                &target,
+                if compact {
+                    crate::replay::Mode::Compact
+                } else {
+                    crate::replay::Mode::Http
+                },
+                substitute,
+            )
         } else {
             Ok(plan.pieces(bytes))
         };

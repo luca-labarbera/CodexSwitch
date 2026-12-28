@@ -372,7 +372,9 @@ fn stateless_and_extended_context_history() {
     let b = bytes::Bytes::from(original.to_string());
     let env: replay::Envelope = serde_json::from_slice(&b).unwrap();
     let edits = replay::Edits::plan(&b, env.input, true).unwrap();
-    let parts = edits.native(b.clone(), &env.model, false, true).unwrap();
+    let parts = edits
+        .native(b.clone(), &env.model, replay::Mode::Http, true)
+        .unwrap();
     let v: Value = serde_json::from_slice(&parts.concat()).unwrap();
     assert_eq!(v["model"], "gpt-5.6-sol");
     assert_eq!(v["store"], false);
@@ -1607,4 +1609,251 @@ async fn selected_account_survives_search_limit_and_client_rotation() {
     state["accounts"]["acct_aaaaaaaa"]["paused"] = json!(true);
     settings::atomic(dir, "chatgpt-account-pool.json", &state).unwrap();
     assert_eq!(post("responses", &renewed).await.unwrap().status(), 503);
+}
+
+mod websocket {
+    use super::*;
+    use axum::{
+        extract::ws::{Message, WebSocketUpgrade},
+        http::HeaderMap,
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{self, client::IntoClientRequest},
+    };
+    const MODEL: &str = "gpt-6.3-astra";
+    async fn upstream(ws: WebSocketUpgrade, h: HeaderMap) -> Response {
+        assert_eq!(h["authorization"], "Bearer native");
+        assert!(!h.contains_key("cookie"));
+        let mut reply=ws.on_upgrade(|mut socket|async move{
+            while let Some(Ok(Message::Text(raw)))=socket.recv().await{
+                let v:Value=serde_json::from_str(&raw).unwrap();
+                assert_eq!(v["type"],"response.create");
+                if v["input"]=="drop"{return}
+                if v["input"]=="wait"{
+                    socket.send(Message::Text(json!({"type":"response.created","response":{"id":"resp_wait"}}).to_string().into())).await.unwrap();
+                    let cancel=socket.recv().await.unwrap().unwrap().into_data();
+                    assert_eq!(serde_json::from_slice::<Value>(&cancel).unwrap()["type"],"response.cancel");
+                    socket.send(Message::Text(json!({"type":"response.cancelled"}).to_string().into())).await.unwrap();
+                    continue
+                }
+                let mut events=vec![json!({"type":"response.created","response":{"id":"resp_demo","status":"in_progress"}})];
+                if v["generate"]!=false{
+                    events.push(json!({"type":"codex.rate_limits","rate_limits":{"primary":{"used_percent":27,"window_minutes":300}}}));
+                    events.push(json!({"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}}));
+                }
+                events.push(json!({"type":"response.completed","response":{"id":"resp_demo","status":"completed","previous_response_id":v["previous_response_id"],"usage":{"input_tokens":11,"output_tokens":3,"total_tokens":14},"output":[]}}));
+                for e in events{if socket.send(Message::Text(e.to_string().into())).await.is_err(){return}}
+            }
+        });
+        reply
+            .headers_mut()
+            .insert("x-codex-turn-state", "mock-state".parse().unwrap());
+        reply
+    }
+    async fn server() -> (tempfile::TempDir, Arc<server::App>, String) {
+        let (dir, cat) = fixture();
+        let mut app = server::App::new(cat).unwrap();
+        app.mock =
+            Some(serve(Router::new().route("/responses", axum::routing::get(upstream))).await);
+        let app = Arc::new(app);
+        let root = serve(app.clone().router()).await;
+        (dir, app, format!("{root}/_codex-router/{CALLER}/v1"))
+    }
+    fn request(base: &str, model: &str) -> tungstenite::handshake::client::Request {
+        let mut r = format!("{}/responses", base.replace("http://", "ws://"))
+            .into_client_request()
+            .unwrap();
+        r.headers_mut()
+            .insert("authorization", "Bearer native".parse().unwrap());
+        r.headers_mut().insert("cookie", "private".parse().unwrap());
+        r.headers_mut().insert(
+            "x-codex-turn-metadata",
+            json!({"model":model}).to_string().parse().unwrap(),
+        );
+        r
+    }
+    #[tokio::test]
+    async fn native_reuse_warmup_and_account_switch() {
+        let (dir, app, url) = server().await;
+        let (mut client, reply) = connect_async(request(&url, MODEL)).await.unwrap();
+        assert_eq!(reply.headers()["x-codex-turn-state"], "mock-state");
+        let path = dir.path().join("usage-events.jsonl");
+        for i in 0..3 {
+            let mut msg = json!({"type":"response.create","input":[],"model":MODEL,"generate":i>0});
+            if i > 0 {
+                msg["previous_response_id"] = json!("resp_demo")
+            }
+            client
+                .send(tungstenite::Message::text(msg.to_string()))
+                .await
+                .unwrap();
+            loop {
+                let frame = tokio::time::timeout(std::time::Duration::from_secs(3), client.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                let event: Value = serde_json::from_slice(&frame.into_data()).unwrap();
+                if event["type"] == "response.completed" {
+                    if i > 0 {
+                        assert_eq!(event["response"]["previous_response_id"], "resp_demo");
+                    }
+                    break;
+                }
+            }
+            assert_eq!(app.health()["activity"]["activeCount"], 0);
+            let rows = meter::recent(&path);
+            assert_eq!(rows.len(), i);
+            if i > 0 {
+                assert_eq!(rows[0]["transport"], "websocket");
+                assert_eq!(rows[0]["totalTokens"], 14);
+                assert_eq!(app.activity.lock().unwrap().last["remaining"], 73);
+            }
+        }
+        fs::write(dir.path().join("chatgpt-profile-switch.json"), "{}").unwrap();
+        client
+            .send(tungstenite::Message::text(
+                json!({"type":"response.create","model":MODEL,"input":[]}).to_string(),
+            ))
+            .await
+            .unwrap();
+        assert!(!matches!(
+            client.next().await,
+            Some(Ok(tungstenite::Message::Text(_)))
+        ));
+        assert_eq!(meter::recent(&path).len(), 2);
+    }
+    #[tokio::test]
+    async fn rejects_browser_and_falls_back_for_external_aliases_and_offline() {
+        let (dir, _, url) = server().await;
+        let rejected = async |req, code| {
+            let Err(tungstenite::Error::Http(r)) = connect_async(req).await else {
+                panic!("expected handshake rejection")
+            };
+            assert_eq!(r.status().as_u16(), code);
+        };
+        let mut browser = request(&url, MODEL);
+        browser
+            .headers_mut()
+            .insert("origin", "https://example.com".parse().unwrap());
+        rejected(browser, 403u16).await;
+        rejected(request(&url, "deepseek/deepseek-v4-flash"), 426).await;
+        fs::write(
+            dir.path().join("native-aliases.json"),
+            json!({"version":1,"aliases":{(MODEL):"deepseek/deepseek-v4-flash"}}).to_string(),
+        )
+        .unwrap();
+        rejected(request(&url, MODEL), 426).await;
+        let (_d, c) = fixture();
+        let mut app = server::App::new(c).unwrap();
+        app.mock = Some(serve(Router::new()).await);
+        let url = serve(Arc::new(app).router()).await;
+        rejected(
+            request(&format!("{url}/_codex-router/{CALLER}/v1"), MODEL),
+            426,
+        )
+        .await;
+    }
+    #[tokio::test]
+    async fn cancellation_releases_activity_and_never_switches_to_external() {
+        let (dir, app, url) = server().await;
+        let (mut c, _) = connect_async(request(&url, MODEL)).await.unwrap();
+        c.send(tungstenite::Message::text(
+            json!({"type":"response.create","model":MODEL,"input":"wait"}).to_string(),
+        ))
+        .await
+        .unwrap();
+        c.next().await.unwrap().unwrap();
+        assert_eq!(app.health()["activity"]["activeCount"], 1);
+        c.send(tungstenite::Message::text(r#"{"type":"response.cancel"}"#))
+            .await
+            .unwrap();
+        c.next().await.unwrap().unwrap();
+        assert_eq!(app.health()["activity"]["activeCount"], 0);
+        c.send(tungstenite::Message::text(
+            json!({"type":"response.create","model":"deepseek/deepseek-v4-flash","input":[]})
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+        assert!(!matches!(
+            c.next().await,
+            Some(Ok(tungstenite::Message::Text(_)))
+        ));
+        let rows = meter::recent(&dir.path().join("usage-events.jsonl"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["status"], 0);
+    }
+    #[tokio::test]
+    async fn disconnect_after_send_does_not_replay() {
+        let (dir, app, url) = server().await;
+        let (mut c, _) = connect_async(request(&url, MODEL)).await.unwrap();
+        c.send(tungstenite::Message::text(
+            json!({"type":"response.create","model":MODEL,"input":"drop"}).to_string(),
+        ))
+        .await
+        .unwrap();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), c.next())
+            .await
+            .unwrap();
+        let rows = meter::recent(&dir.path().join("usage-events.jsonl"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["status"], 502);
+        assert_eq!(app.health()["activity"]["activeCount"], 0);
+    }
+    #[tokio::test]
+    #[ignore = "requires a Codex CLI with WebSocket support"]
+    async fn isolated_codex_cli() {
+        let (dir, _, url) = server().await;
+        fs::write(
+            dir.path().join("config.toml"),
+            format!(
+                r#"model_provider="fixture"
+model="{MODEL}"
+[model_providers.fixture]
+name="Fixture"
+base_url="{url}"
+wire_api="responses"
+supports_websockets=true
+env_key="FIXTURE_KEY"
+"#
+            ),
+        )
+        .unwrap();
+        let mut cmd = tokio::process::Command::new(std::env::var("CODEX_TEST_BIN").unwrap());
+        cmd.args([
+            "exec",
+            "--ephemeral",
+            "--ignore-rules",
+            "--skip-git-repo-check",
+            "-s",
+            "read-only",
+            "test",
+        ])
+        .current_dir(dir.path())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", dir.path())
+        .env("CODEX_HOME", dir.path())
+        .env("FIXTURE_KEY", "native")
+        .env("HTTPS_PROXY", "http://127.0.0.1:1")
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .kill_on_drop(true);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(25), cmd.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr).replace(CALLER, "fixture")
+        );
+        let rows = meter::recent(&dir.path().join("usage-events.jsonl"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["transport"], "websocket");
+        assert_eq!(rows[0]["totalTokens"], 14);
+        assert_eq!(rows[0]["status"], 200);
+    }
 }

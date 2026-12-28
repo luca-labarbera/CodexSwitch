@@ -1,0 +1,340 @@
+//! One authenticated upstream connection per Codex socket. Only the handshake
+//! can fall back to HTTP. Once a frame is sent, never replay it here.
+use super::*;
+use anyhow::{Result, ensure};
+use axum::{
+    extract::{
+        FromRequestParts,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
+    http::request::Parts,
+};
+use futures_util::SinkExt;
+use tokio::time::timeout;
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    tungstenite::{self, Message as Up, client::IntoClientRequest, protocol::WebSocketConfig},
+};
+
+type Remote = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+const LIMIT: usize = 32 * 1024 * 1024;
+const SEND: Duration = Duration::from_secs(30);
+
+fn fallback() -> Response {
+    (StatusCode::UPGRADE_REQUIRED, [("connection", "close")]).into_response()
+}
+fn model_route(cat: &Catalog, model: &str) -> Option<catalog::Route> {
+    if !model.starts_with("gpt-") || model == "gpt-image-2" || resolve_model(cat, model) != model {
+        return None;
+    }
+    cat.route(model, false)
+        .ok()
+        .filter(|r| r.wire == Wire::Native)
+}
+
+// A socket must not silently survive a profile switch or revocation.
+fn policy(cat: &Catalog) -> [Option<std::time::SystemTime>; 4] {
+    [
+        "discovery-mode.json",
+        "chatgpt-account-pool.json",
+        "chatgpt-profile-switch.json",
+        "native-session-consent.json",
+    ]
+    .map(|name| cat.dir.join(name).metadata().ok()?.modified().ok())
+}
+struct Session {
+    app: Arc<App>,
+    cat: Arc<Catalog>,
+    policy: [Option<std::time::SystemTime>; 4],
+    profile: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    account: Option<String>,
+    scope: crate::quota::Scope,
+    quota: crate::quota::Windows,
+    headers: HeaderMap,
+    substitute: bool,
+    model: String,
+}
+
+pub(super) async fn upgrade(app: Arc<App>, cat: Arc<Catalog>, mut parts: Parts) -> Response {
+    if parts.headers.contains_key("origin") || parts.headers.contains_key("sec-fetch-site") {
+        return err(403, "Browser requests denied");
+    }
+    let Some(meta) = parts
+        .headers
+        .get("x-codex-turn-metadata")
+        .and_then(|v| serde_json::from_slice::<V>(v.as_bytes()).ok())
+    else {
+        return fallback();
+    };
+    let model = bridge::text(&meta["model"]);
+    let Some(route) = model_route(&cat, model) else {
+        return fallback();
+    };
+    let Ok(ws) = WebSocketUpgrade::from_request_parts(&mut parts, &()).await else {
+        return fallback();
+    };
+    let Ok(slot) = app.sockets.clone().try_acquire_owned() else {
+        return fallback();
+    };
+    let stamp = policy(&cat);
+    let Ok((mut headers, substitute, account)) = auth::native(&cat, &parts.headers, &app.pool)
+    else {
+        return fallback();
+    };
+    let profile = account
+        .as_ref()
+        .map(|id| cat.dir.join("chatgpt-accounts").join(id).join("auth.json"))
+        .or_else(|| substitute.then(|| cat.dir.parent().unwrap_or(&cat.dir).join("auth.json")))
+        .map(|path| {
+            let time = path.metadata().and_then(|m| m.modified()).ok();
+            (path, time)
+        });
+    let scope = native_scope(&headers, account.as_deref());
+    for name in [
+        "user-agent",
+        "x-codex-exclude-stream-fields",
+        "x-codex-exclude",
+    ] {
+        if let Some(value) = parts.headers.get(name) {
+            headers.insert(name, value.clone());
+        }
+    }
+    // Never use a host, redirect, or URL supplied by the caller.
+    let url = format!("{}/responses", route.base.replacen("https://", "wss://", 1));
+    #[cfg(test)]
+    let url = match app.mock.as_ref() {
+        Some(base) if url == "wss://chatgpt.com/backend-api/codex/responses" => {
+            format!("{}/responses", base.replace("http://", "ws://"))
+        }
+        _ => return fallback(),
+    };
+    let Ok(mut request) = url.into_client_request() else {
+        return fallback();
+    };
+    request.headers_mut().extend(headers);
+    let config = WebSocketConfig::default()
+        .read_buffer_size(16384)
+        .write_buffer_size(0)
+        .max_frame_size(Some(LIMIT))
+        .max_message_size(Some(LIMIT));
+    let (remote, reply) = match timeout(
+        Duration::from_secs(8),
+        connect_async_with_config(request, Some(config), true),
+    )
+    .await
+    {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(tungstenite::Error::Http(res))) => {
+            if let Some(id) = &account {
+                app.pool.observe(id, res.status().as_u16(), res.headers())
+            }
+            return fallback();
+        }
+        _ => return fallback(),
+    };
+    let mut quota = account
+        .as_deref()
+        .map(|id| crate::quota::cached(&cat.dir, id))
+        .unwrap_or_default();
+    quota.merge(crate::quota::headers(reply.headers()));
+    let mut trace = HeaderMap::new();
+    for key in ["session-id", "session_id", "thread-id"] {
+        if let Some(v) = parts.headers.get(key) {
+            trace.insert(key, v.clone());
+        }
+    }
+    let session = Session {
+        app,
+        cat,
+        policy: stamp,
+        profile,
+        account,
+        scope,
+        quota,
+        headers: trace,
+        substitute,
+        model: model.into(),
+    };
+    let mut response = ws
+        .max_frame_size(LIMIT)
+        .max_message_size(LIMIT)
+        .read_buffer_size(16384)
+        .write_buffer_size(0)
+        .on_upgrade(move |client| async move {
+            let _slot = slot;
+            let _ = session.relay(client, remote).await;
+        });
+    for key in [
+        "x-codex-turn-state",
+        "x-request-id",
+        "x-models-etag",
+        "x-reasoning-included",
+        "x-server-model",
+    ] {
+        if let Some(v) = reply.headers().get(key) {
+            response.headers_mut().insert(key, v.clone());
+        }
+    }
+    response
+}
+
+#[derive(serde::Deserialize)]
+struct Command {
+    #[serde(rename = "type")]
+    kind: String,
+    model: Option<String>,
+    generate: Option<bool>,
+}
+impl Session {
+    fn prepare(&self, data: Bytes, model: &str, generate: bool) -> Result<(Up, Option<Turn>)> {
+        let current = self.app.cat.current()?;
+        ensure!(
+            Arc::ptr_eq(&current, &self.cat)
+                && policy(&current) == self.policy
+                && model_route(&current, model).is_some(),
+            "routing changed"
+        );
+        if let Some((path, time)) = &self.profile {
+            ensure!(
+                path.metadata().and_then(|m| m.modified()).ok() == *time,
+                "login changed"
+            );
+        }
+        let permit = self.app.slots.clone().try_acquire_owned()?;
+        let size = data.len();
+        let (data, images) = crate::image_replay::reduce(data)?;
+        let envelope = serde_json::from_slice::<crate::replay::Envelope>(&data)?;
+        let plan = crate::replay::Edits::plan(
+            &data,
+            envelope.input,
+            crate::settings::OptionId::Native.enabled(&self.cat.dir),
+        )?;
+        let saved = plan.saved;
+        let omitted = plan.omitted;
+        let mut pieces =
+            plan.native(data, model, crate::replay::Mode::WebSocket, self.substitute)?;
+        let body = if pieces.len() == 1 {
+            pieces.pop().unwrap()
+        } else {
+            Bytes::from(pieces.concat())
+        };
+        let frame = Up::Text(body.try_into()?);
+        // Codex warms the connection with generate=false. It isn't a billable turn.
+        let turn = generate.then(|| {
+            let mut t = Turn::new(
+                self.app.activity.clone(),
+                model,
+                "openai",
+                self.cat.dir.join("usage-events.jsonl"),
+                Arc::new(permit),
+            );
+            t.identify(&self.headers, size);
+            t.websocket();
+            t.bind_quota(self.scope, self.quota);
+            t.images = images;
+            t.saved = saved;
+            t.omitted = omitted;
+            t.phase("upload");
+            t
+        });
+        Ok((frame, turn))
+    }
+    fn observe(&mut self, data: &Bytes, turn: &mut Option<Turn>) -> Result<Option<u16>> {
+        let v: V = serde_json::from_slice(data)?;
+        let kind = bridge::text(&v["type"]);
+        let quota = crate::quota::event(&v);
+        self.quota.merge(quota);
+        let status = match kind {
+            "response.completed" | "response.incomplete" | "response.done" => Some(200),
+            "response.cancelled" | "response.canceled" => Some(0),
+            "response.failed" | "error" => Some(
+                v["status"]
+                    .as_u64()
+                    .filter(|n| (400..600).contains(n))
+                    .unwrap_or(502) as u16,
+            ),
+            _ => None,
+        };
+        if let Some(t) = turn.as_mut() {
+            if t.response_ms.is_none() {
+                t.headers()
+            }
+            t.progress();
+            t.quota(quota);
+            if matches!(
+                kind,
+                "response.output_text.delta" | "response.function_call_arguments.delta"
+            ) {
+                t.first()
+            }
+            if let Some(code) = status {
+                t.usage.update(&v);
+                t.set_status(code);
+            }
+        }
+        if let Some(code) = status {
+            if let Some(id) = &self.account {
+                self.app.pool.observe(id, code, &HeaderMap::new())
+            }
+            turn.take();
+        }
+        Ok(status)
+    }
+
+    async fn relay(mut self, mut client: WebSocket, mut remote: Remote) -> Result<()> {
+        let mut turn: Option<Turn> = None;
+        let mut pending = false;
+        let mut deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+        loop {
+            tokio::select! {
+                _=tokio::time::sleep_until(deadline)=>{
+                    if let Some(t)=turn.as_mut(){t.set_status(504)}
+                    break
+                }
+                frame=client.recv()=>{
+                    let Some(frame)=frame else{break};
+                    let frame=frame?;
+                    match frame{
+                        Message::Close(_)=>break,
+                        Message::Ping(_)|Message::Pong(_)=>continue,
+                        _=>{}
+                    }
+                    let data=frame.into_data();
+                    let _reservation=self.app.budget.reserve_frame(data.len())?;
+                    let command:Command=serde_json::from_slice(&data)?;
+                    if command.kind=="response.cancel" && pending {
+                        timeout(SEND,remote.send(Up::Text(data.try_into()?))).await??;
+                        continue
+                    }
+                    ensure!(!pending && command.kind=="response.create","unexpected request");
+                    let model=command.model.unwrap_or_else(||self.model.clone());
+                    let generate=command.generate!=Some(false);
+                    let (frame,mut next)=if data.len()>crate::image_replay::THRESHOLD && tokio::runtime::Handle::current().runtime_flavor()==tokio::runtime::RuntimeFlavor::MultiThread{
+                        tokio::task::block_in_place(||self.prepare(data,&model,generate))?
+                    }else{self.prepare(data,&model,generate)?};
+                    if !matches!(timeout(SEND,remote.send(frame)).await,Ok(Ok(()))){
+                        if let Some(t)=next.as_mut(){t.set_status(502)}
+                        break
+                    }
+                    turn=next;
+                    pending=true;
+                }
+                event=remote.next()=>{
+                    let data=match event {
+                        Some(Ok(Up::Text(s)))=>Bytes::from(s),
+                        Some(Ok(Up::Binary(b)))=>b,
+                        Some(Ok(Up::Ping(_)|Up::Pong(_)))=>continue,
+                        _=>{if let Some(t)=turn.as_mut(){t.set_status(502)} break}
+                    };
+                    let status=self.observe(&data,&mut turn)?;
+                    if status.is_some(){pending=false}
+                    timeout(SEND,client.send(Message::Text(data.try_into()?))).await??;
+                    if status.is_some_and(|s|s>=400){break}
+                }
+            }
+            deadline =
+                tokio::time::Instant::now() + Duration::from_secs(if pending { 180 } else { 300 });
+        }
+        Ok(())
+    }
+}

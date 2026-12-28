@@ -12,6 +12,12 @@ impl Budget {
     pub fn new(limit: usize) -> Self {
         Self(Arc::new(Semaphore::new(limit.div_ceil(BLOCK))))
     }
+    pub fn reserve_frame(&self, size: usize) -> anyhow::Result<OwnedSemaphorePermit> {
+        Ok(self
+            .0
+            .clone()
+            .try_acquire_many_owned(size.div_ceil(BLOCK).try_into()?)?)
+    }
     #[cfg(test)]
     pub async fn read(&self, body: Body) -> Result<(Bytes, OwnedSemaphorePermit), StatusCode> {
         self.receive(body, false).await.map(|(b, p, _)| (b, p))

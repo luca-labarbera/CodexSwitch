@@ -19,6 +19,12 @@ struct Item {
     #[serde(default)]
     role: String,
 }
+#[derive(PartialEq)]
+pub enum Mode {
+    Http,
+    Compact,
+    WebSocket,
+}
 pub struct Edits {
     pub saved: usize,
     pub omitted: usize,
@@ -175,14 +181,14 @@ impl Edits {
         self,
         bytes: Bytes,
         model: &str,
-        compact: bool,
+        mode: Mode,
         substitute: bool,
     ) -> Result<Vec<Bytes>> {
         let mut fields: std::collections::BTreeMap<String, &RawValue> =
             serde_json::from_slice(&bytes)?;
         let mut extra = serde_json::Map::new();
         let mut changed = false;
-        if !compact {
+        if mode == Mode::Http {
             changed |= fields.remove("previous_response_id").is_some();
         }
         if model == "gpt-5.6-sol-1m" {
@@ -209,7 +215,7 @@ impl Edits {
                 fields.remove(k);
             }
             let inc = fields.remove("include");
-            if !compact {
+            if mode != Mode::Compact {
                 extra.insert("store".into(), Value::Bool(false));
                 let mut include: Vec<String> = inc
                     .map(|v| serde_json::from_str(v.get()))

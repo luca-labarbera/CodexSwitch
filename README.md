@@ -7,9 +7,9 @@
   Track usage and see how much of your limit is left while you work.
 </p>
 <p align="center">
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.4/Codex-Switch-1.0.4-arm64.dmg"><strong>Download DMG</strong></a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.5/Codex-Switch-1.0.5-arm64.dmg"><strong>Download DMG</strong></a>
   &nbsp; · &nbsp;
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.4/Codex-Switch-1.0.4-arm64.pkg">Get the PKG</a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.5/Codex-Switch-1.0.5-arm64.pkg">Get the PKG</a>
   &nbsp; · &nbsp;
   <a href="https://github.com/luca-labarbera/CodexSwitch/releases/latest">Release notes</a>
 </p>
@@ -37,6 +37,12 @@ You’ll need the Codex app. Both downloads include the same installer.
 Keep Codex Switch running while you chat. Closing the dashboard leaves the router active. Click the Dock icon to reopen the dashboard or use the menu bar icon for quick controls. Toggle **Dynamic Island** from the menu bar to show or hide the activity dot and remaining percentage.
 
 **Updating an existing installation?** Wait for active chats to finish, quit the previous router, install the update and reopen Codex Switch. Your existing profile stays in `~/.codex/codex-router`. Skip the connection step if Codex is already routed.
+
+## Native GPT streaming
+
+Codex Switch can reuse a WebSocket connection for native GPT responses. Other providers use HTTP streaming. If a WebSocket cannot be opened, Codex can switch to HTTP before sending the prompt. The router never automatically resends a prompt after a WebSocket disconnect.
+
+New connections created by Codex Switch enable WebSocket support. For an existing setup, set `supports_websockets = true` in the active local provider section of `~/.codex/config.toml` and reopen Codex. Set it back to `false` to prefer HTTP.
 
 ## Privacy and costs
 
