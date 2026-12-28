@@ -428,9 +428,30 @@ define_class!(
 pub fn run(state: Arc<App>, preview: bool, open: bool, runtime: Option<tokio::runtime::Handle>) {
     let mtm = MainThreadMarker::new().expect("main thread");
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.setActivationPolicy(if preview {
+        NSApplicationActivationPolicy::Accessory
+    } else {
+        NSApplicationActivationPolicy::Regular
+    });
     // Route standard editing shortcuts to the focused WebKit text field.
     let main = NSMenu::new(mtm);
+    let application = NSMenu::new(mtm);
+    let root = NSMenuItem::new(mtm);
+    root.setTitle(&NSString::from_str("Codex Switch"));
+    root.setSubmenu(Some(&application));
+    main.addItem(&root);
+    for (title, action, key) in [
+        ("Nascondi Codex Switch", sel!(hide:), "h"),
+        ("Esci da Codex Switch", sel!(terminate:), "q"),
+    ] {
+        unsafe {
+            application.addItemWithTitle_action_keyEquivalent(
+                &NSString::from_str(title),
+                Some(action),
+                &NSString::from_str(key),
+            );
+        }
+    }
     let edit = NSMenu::new(mtm);
     let item = NSMenuItem::new(mtm);
     item.setTitle(&NSString::from_str("Modifica"));

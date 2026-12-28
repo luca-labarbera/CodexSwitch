@@ -7,9 +7,9 @@
   Track usage and see how much of your limit is left while you work.
 </p>
 <p align="center">
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.2/Codex-Switch-1.0.2-arm64.dmg"><strong>Download DMG</strong></a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.3/Codex-Switch-1.0.3-arm64.dmg"><strong>Download DMG</strong></a>
   &nbsp; · &nbsp;
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.2/Codex-Switch-1.0.2-arm64.pkg">Get the PKG</a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.3/Codex-Switch-1.0.3-arm64.pkg">Get the PKG</a>
   &nbsp; · &nbsp;
   <a href="https://github.com/luca-labarbera/CodexSwitch/releases/latest">Release notes</a>
 </p>
@@ -34,7 +34,7 @@ You’ll need the Codex app. Both downloads include the same installer.
 3. For a new setup, sign in to Codex and open the model picker once. Choose **Collega Codex…** from the provider icon in the menu bar, then reopen Codex.
 4. Choose **Apri Codex Switch…** to open the dashboard. Use **Models** to connect providers and choose visible models. Reopen Codex to reload its picker.
 
-Keep Codex Switch running while you chat. Closing the dashboard leaves the router active. Toggle **Dynamic Island** from the menu bar to show or hide the activity dot and remaining percentage.
+Keep Codex Switch running while you chat. Closing the dashboard leaves the router active. Click the Dock icon to reopen the dashboard or use the menu bar icon for quick controls. Toggle **Dynamic Island** from the menu bar to show or hide the activity dot and remaining percentage.
 
 **Updating an existing installation?** Wait for active chats to finish, quit the previous router, install the update and reopen Codex Switch. Your existing profile stays in `~/.codex/codex-router`. Skip the connection step if Codex is already routed.
 
