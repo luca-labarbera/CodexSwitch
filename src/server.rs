@@ -108,6 +108,13 @@ async fn handle(State(app): State<Arc<App>>, req: Request) -> Response {
     };
     let leaf = leaf.strip_prefix("v1/").unwrap_or(leaf);
     if parts.method == "GET" {
+        // Codex switches to HTTP streaming on 426, but retries a 404 with backoff.
+        if leaf == "responses"
+            && h.get("upgrade")
+                .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
+        {
+            return (StatusCode::UPGRADE_REQUIRED, [("connection", "close")]).into_response();
+        }
         if leaf.trim_end_matches('/') == gemini::PREFIX {
             return gemini::list(cat);
         }

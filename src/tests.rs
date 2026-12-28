@@ -125,6 +125,51 @@ async fn setup() -> (tempfile::TempDir, String, reqwest::Client) {
     )
 }
 #[tokio::test]
+async fn websocket_probe_falls_back_to_http_without_retrying() {
+    let (dir, url, client) = setup().await;
+    let probe = |path: String| {
+        client
+            .get(path)
+            .header("connection", "Upgrade")
+            .header("upgrade", "WebSocket")
+    };
+    for base in [&url[..], url.trim_end_matches("/v1")] {
+        let response = probe(format!("{base}/responses")).send().await.unwrap();
+        assert_eq!(response.status(), 426);
+        assert_eq!(response.headers()["connection"], "close");
+        assert!(response.bytes().await.unwrap().is_empty());
+    }
+    let endpoint = format!("{url}/responses");
+    assert_eq!(
+        probe(endpoint.replace(CALLER, "bad"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        probe(format!("{url}/unknown"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(client.get(&endpoint).send().await.unwrap().status(), 404);
+    assert!(meter::recent(&dir.path().join("usage-events.jsonl")).is_empty());
+    let stream = client
+        .post(endpoint)
+        .bearer_auth("native")
+        .json(&json!({"model":"gpt-6.3-astra","input":"test","stream":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status(), 200);
+    assert!(stream.text().await.unwrap().contains("response.completed"));
+}
+
+#[tokio::test]
 async fn boundaries() {
     let (_d, url, c) = setup().await;
     assert_eq!(
