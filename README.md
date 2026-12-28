@@ -7,9 +7,9 @@
   Track usage and see how much of your limit is left while you work.
 </p>
 <p align="center">
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.5/Codex-Switch-1.0.5-arm64.dmg"><strong>Download DMG</strong></a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.6/Codex-Switch-1.0.6-arm64.dmg"><strong>Download DMG</strong></a>
   &nbsp; · &nbsp;
-  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.5/Codex-Switch-1.0.5-arm64.pkg">Get the PKG</a>
+  <a href="https://github.com/luca-labarbera/CodexSwitch/releases/download/v1.0.6/Codex-Switch-1.0.6-arm64.pkg">Get the PKG</a>
   &nbsp; · &nbsp;
   <a href="https://github.com/luca-labarbera/CodexSwitch/releases/latest">Release notes</a>
 </p>

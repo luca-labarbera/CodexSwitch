@@ -17,7 +17,51 @@ use tokio_tungstenite::{
 };
 
 type Remote = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
-const LIMIT: usize = 32 * 1024 * 1024;
+// Tungstenite buffers a complete frame before we can prune old audio and images.
+// Keep the original aggregate receive allowance (12 x 32 MiB).
+const CLIENT_LIMIT: usize = 96 * 1024 * 1024;
+const REMOTE_LIMIT: usize = 32 * 1024 * 1024;
+pub(super) const MAX_SOCKETS: usize = 384 * 1024 * 1024 / CLIENT_LIMIT;
+
+type Chat = [u8; 32];
+#[derive(Default)]
+pub(super) struct LargeChats(
+    std::sync::Mutex<std::collections::VecDeque<(Chat, std::time::Instant)>>,
+);
+impl LargeChats {
+    fn remember(&self, chat: Option<Chat>) {
+        if let Some(key) = chat {
+            let mut chats = self.0.lock().unwrap();
+            chats.retain(|(id, _)| *id != key);
+            if chats.len() == 64 {
+                chats.pop_front();
+            }
+            chats.push_back((key, std::time::Instant::now()));
+        }
+    }
+    fn prefer_http(&self, chat: Option<Chat>) -> bool {
+        chat.is_some_and(|key| {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(id, t)| *id == key && t.elapsed() < Duration::from_secs(300))
+        })
+    }
+}
+fn chat_id(h: &HeaderMap, meta: &V) -> Option<Chat> {
+    use sha2::{Digest, Sha256};
+    let id = ["thread-id", "session-id", "session_id"]
+        .into_iter()
+        .find_map(|k| h.get(k).filter(|v| !v.is_empty()).map(|v| v.as_bytes()))
+        .or_else(|| {
+            meta["thread_id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::as_bytes)
+        })?;
+    Some(Sha256::digest(id).into())
+}
 const SEND: Duration = Duration::from_secs(30);
 
 fn fallback() -> Response {
@@ -44,6 +88,7 @@ fn policy(cat: &Catalog) -> [Option<std::time::SystemTime>; 4] {
 }
 struct Session {
     app: Arc<App>,
+    chat: Option<Chat>,
     cat: Arc<Catalog>,
     policy: [Option<std::time::SystemTime>; 4],
     profile: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
@@ -66,6 +111,10 @@ pub(super) async fn upgrade(app: Arc<App>, cat: Arc<Catalog>, mut parts: Parts) 
     else {
         return fallback();
     };
+    let chat = chat_id(&parts.headers, &meta);
+    if app.large_chats.prefer_http(chat) {
+        return fallback();
+    }
     let model = bridge::text(&meta["model"]);
     let Some(route) = model_route(&cat, model) else {
         return fallback();
@@ -115,8 +164,8 @@ pub(super) async fn upgrade(app: Arc<App>, cat: Arc<Catalog>, mut parts: Parts) 
     let config = WebSocketConfig::default()
         .read_buffer_size(16384)
         .write_buffer_size(0)
-        .max_frame_size(Some(LIMIT))
-        .max_message_size(Some(LIMIT));
+        .max_frame_size(Some(REMOTE_LIMIT))
+        .max_message_size(Some(REMOTE_LIMIT));
     let (remote, reply) = match timeout(
         Duration::from_secs(8),
         connect_async_with_config(request, Some(config), true),
@@ -147,6 +196,7 @@ pub(super) async fn upgrade(app: Arc<App>, cat: Arc<Catalog>, mut parts: Parts) 
         app,
         cat,
         policy: stamp,
+        chat,
         profile,
         account,
         scope,
@@ -156,8 +206,8 @@ pub(super) async fn upgrade(app: Arc<App>, cat: Arc<Catalog>, mut parts: Parts) 
         model: model.into(),
     };
     let mut response = ws
-        .max_frame_size(LIMIT)
-        .max_message_size(LIMIT)
+        .max_frame_size(CLIENT_LIMIT)
+        .max_message_size(CLIENT_LIMIT)
         .read_buffer_size(16384)
         .write_buffer_size(0)
         .on_upgrade(move |client| async move {
@@ -213,6 +263,10 @@ impl Session {
         let omitted = plan.omitted;
         let mut pieces =
             plan.native(data, model, crate::replay::Mode::WebSocket, self.substitute)?;
+        if pieces.iter().map(Bytes::len).sum::<usize>() > REMOTE_LIMIT {
+            self.app.large_chats.remember(self.chat);
+            anyhow::bail!("use HTTP for oversized history")
+        }
         let body = if pieces.len() == 1 {
             pieces.pop().unwrap()
         } else {
@@ -293,7 +347,15 @@ impl Session {
                 }
                 frame=client.recv()=>{
                     let Some(frame)=frame else{break};
-                    let frame=frame?;
+                    let frame=match frame {
+                        Ok(frame)=>frame,
+                        Err(err)=>{
+                            if matches!(err.into_inner().downcast_ref::<tungstenite::Error>(),Some(tungstenite::Error::Capacity(_))){
+                                self.app.large_chats.remember(self.chat);
+                            }
+                            break
+                        }
+                    };
                     match frame{
                         Message::Close(_)=>break,
                         Message::Ping(_)|Message::Pong(_)=>continue,

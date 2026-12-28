@@ -1674,6 +1674,63 @@ mod websocket {
         );
         r
     }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn large_history_is_pruned_before_websocket_upload() {
+        let (dir, _, url) = server().await;
+        let (mut client, _) = connect_async(request(&url, MODEL)).await.unwrap();
+        let audio = json!({"role":"user","content":[{"type":"input_audio","audio_url":format!("data:audio/x;base64,{}", "a".repeat(600*1024))}]}).to_string();
+        let mut frame = String::with_capacity(76 * 1024 * 1024);
+        frame.push_str(r#"{"type":"response.create","model":"gpt-6.3-astra","input":["#);
+        for _ in 0..128 {
+            frame.push_str(&audio);
+            frame.push(',');
+        }
+        frame.push_str(r#"{"role":"assistant"},{"role":"user","content":"next"}]}"#);
+        client
+            .send(tungstenite::Message::text(frame))
+            .await
+            .expect("upload history");
+        loop {
+            let reply = tokio::time::timeout(std::time::Duration::from_secs(8), client.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let event: Value = serde_json::from_slice(&reply.into_data()).unwrap();
+            if event["type"] == "response.completed" {
+                break;
+            }
+        }
+        let rows = meter::recent(&dir.path().join("usage-events.jsonl"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["omittedAudio"], 128);
+        assert_eq!(rows[0]["status"], 200);
+    }
+    #[tokio::test]
+    async fn oversized_ws_fallback_is_scoped_to_one_chat() {
+        use tokio::io::AsyncWriteExt;
+        let (dir, _, url) = server().await;
+        let req = |id: &str| {
+            let mut r = request(&url, MODEL);
+            r.headers_mut().insert("thread-id", id.parse().unwrap());
+            r
+        };
+        let (mut client, _) = connect_async(req("large")).await.unwrap();
+        // Just the masked frame header is enough to trigger the length check.
+        let mut header = vec![0x81, 0xff];
+        header.extend_from_slice(&(128u64 * 1024 * 1024).to_be_bytes());
+        header.extend_from_slice(&[0; 4]);
+        client.get_mut().write_all(&header).await.unwrap();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), client.next())
+            .await
+            .unwrap();
+        let Err(tungstenite::Error::Http(r)) = connect_async(req("large")).await else {
+            panic!("expected immediate HTTP fallback")
+        };
+        assert_eq!(r.status(), 426);
+        assert!(connect_async(req("small")).await.is_ok());
+        assert!(meter::recent(&dir.path().join("usage-events.jsonl")).is_empty());
+    }
     #[tokio::test]
     async fn native_reuse_warmup_and_account_switch() {
         let (dir, app, url) = server().await;

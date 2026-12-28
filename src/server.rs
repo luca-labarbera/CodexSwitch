@@ -26,6 +26,7 @@ pub struct App {
     pub usage: std::sync::OnceLock<crate::tray_usage::Cache>,
     pub activity: Shared,
     sockets: Arc<Semaphore>,
+    large_chats: ws::LargeChats,
     slots: Arc<Semaphore>,
     budget: crate::transport::Budget,
     priority: crate::transport::Budget,
@@ -50,7 +51,8 @@ impl App {
             budget: crate::transport::Budget::new(352 * 1024 * 1024),
             priority: crate::transport::Budget::new(32 * 1024 * 1024),
             light: Arc::new(Semaphore::new(4)),
-            sockets: Arc::new(Semaphore::new(12)),
+            sockets: Arc::new(Semaphore::new(ws::MAX_SOCKETS)),
+            large_chats: Default::default(),
             slots: Arc::new(Semaphore::new(12)),
             client: reqwest::Client::builder()
                 .no_proxy()
