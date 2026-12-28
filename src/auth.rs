@@ -45,6 +45,38 @@ fn profile_session(
     (saved["exp"].as_i64()? > now).then(|| (format!("Bearer {token}"), account.map(str::to_owned)))
 }
 
+// Display only. Routing and authentication never use names or email addresses.
+#[cfg(target_os = "macos")]
+pub(crate) fn dashboard_subscription(path: &std::path::Path) -> Value {
+    let auth = read(path).unwrap_or_default();
+    let tokens = &auth["tokens"];
+    let decode = |key: &str| tokens[key].as_str().and_then(claims).unwrap_or_default();
+    let access = decode("access_token");
+    let identity = decode("id_token");
+    let profile = &access["https://api.openai.com/profile"];
+    let sources = [&identity, profile, &access];
+    let field = |key: &'static str| {
+        sources
+            .iter()
+            .filter_map(move |s| s[key].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 320 && !s.chars().any(char::is_control))
+    };
+    let email = field("email").find(|s| {
+        !s.contains(char::is_whitespace)
+            && s.split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty() && domain.contains('.') && !domain.contains('@')
+            })
+    });
+    let username = ["preferred_username", "username", "name"]
+        .into_iter()
+        .find_map(|k| field(k).next());
+    let usable = access["exp"]
+        .as_i64()
+        .is_some_and(|t| t > chrono::Utc::now().timestamp());
+    serde_json::json!({"email":email,"username":username,"usable":usable,"expired":!usable && path.exists()})
+}
+
 pub fn native(
     c: &Catalog,
     headers: &HeaderMap,
@@ -144,4 +176,31 @@ pub fn native(
         out.insert("chatgpt-account-id", id.parse().map_err(|_| missing)?);
     }
     Ok((out, supplied.is_none(), account))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn dashboard_only_exposes_display_fields() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("auth.json");
+    let jwt = |v: Value| format!("header.{}.private", URL_SAFE_NO_PAD.encode(v.to_string()));
+    let mut tokens = json!({"id_token":jwt(json!({"email":" demo@example.com ","preferred_username":"demo","sub":"private"})),"access_token":jwt(json!({"exp":1,"https://api.openai.com/profile":{"email":"alt@example.com"}}))});
+    let display = |tokens: &Value| {
+        std::fs::write(&file, json!({"tokens":tokens}).to_string()).unwrap();
+        dashboard_subscription(&file)
+    };
+    assert_eq!(
+        display(&tokens),
+        json!({"email":"demo@example.com","username":"demo","usable":false,"expired":true})
+    );
+    tokens["id_token"] = json!("invalid");
+    assert_eq!(display(&tokens)["email"], "alt@example.com");
+    tokens["access_token"] = json!(jwt(
+        json!({"name":"Example","exp":chrono::Utc::now().timestamp()+3600})
+    ));
+    assert_eq!(
+        display(&tokens),
+        json!({"email":null,"username":"Example","usable":true,"expired":false})
+    );
 }

@@ -29,10 +29,10 @@ fn pool(a: &App) -> Result<V> {
             selected = Some(id)
         }
         let path = dir.join("chatgpt-accounts").join(id).join("auth.json");
-        let usable = auth::session(&path).is_some();
+        let subscription = auth::dashboard_subscription(&path);
         let live = a.activity.lock().unwrap().profile_window(id);
         let windows=live.or_else(||Some((r["remaining"].as_u64()?,text(&r["period"])))).map(|(left,name)|json!({"limit":100,"remaining":left,"name":name,"windowDurationMins":match name{"5h"=>300,"weekly"=>10080,_=>43200}})).into_iter().collect::<Vec<_>>();
-        rows[id] = json!({"id":id,"label":r["label"],"state":"active","paused":r["paused"],"subscription":{"usable":usable,"expired":!usable&&path.exists()},"quota":{"windows":windows}});
+        rows[id] = json!({"id":id,"label":r["label"],"state":"active","paused":r["paused"],"subscription":subscription,"quota":{"windows":windows}});
     }
     Ok(
         json!({"version":1,"policy":{"mode":s["mode"],"enabled":s["enabled"],"strategy":s["strategy"],"selectedAccountId":selected},"accounts":rows,"sessions":{"count":s["sessionCount"]}}),

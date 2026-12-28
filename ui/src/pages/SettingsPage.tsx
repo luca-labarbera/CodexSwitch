@@ -225,8 +225,9 @@ export function SettingsPage({ target, health, presence, chatgptSession, account
               ) : null}
               {subscriptionAccounts.map((account) => {
                 const status = account.subscription?.usable ? "Ready" : account.subscription?.expired ? "Session expired" : "Sign-in required";
-                const title = account.subscription?.email || account.label || account.id;
-                const label = account.subscription?.email && account.label ? `${account.label} · ` : "";
+                const identity = account.subscription?.email || account.subscription?.username;
+                const title = identity || account.label || account.id;
+                const label = identity && account.label && account.label !== title && !/^ChatGPT(?: account \d+)?$/i.test(account.label) ? `${account.label} · ` : "";
                 return (
                   <div className="setting-row subscription-account-row" key={account.id}>
                     <div>
@@ -246,7 +247,7 @@ export function SettingsPage({ target, health, presence, chatgptSession, account
                       <Button
                         variant="ghost"
                         disabled={!api || account.state !== "active" || account.subscription?.usable === true}
-                        onClick={() => api && void runAction(`Login ${account.label || account.id}`, () => api.loginChatGptSubscriptionAccount(account.id))}
+                        onClick={() => api && void runAction(`Login ${title}`, () => api.loginChatGptSubscriptionAccount(account.id))}
                       ><LogIn aria-hidden size={13} strokeWidth={1.7} /> Login</Button>
                       <Button variant="ghost" disabled={!api} onClick={() => api && void runAction("Change account availability", () => api.setChatGptAccountPaused(account.id, !account.paused))}>{account.paused ? "Resume" : "Pause"}</Button>
                       <Button variant="ghost" disabled={!api || account.state === "revoked"} onClick={() => setRemoveAccountId(account.id)}><Trash2 aria-hidden size={13} strokeWidth={1.7} /> Remove</Button>

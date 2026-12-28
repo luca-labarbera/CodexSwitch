@@ -273,6 +273,7 @@ export interface ChatGptSubscriptionAccount {
     hasAccountId?: boolean;
     expiresInHours?: number;
     email?: string;
+    username?: string;
   };
   quota?: {
     windows?: Array<{

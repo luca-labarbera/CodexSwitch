@@ -162,8 +162,9 @@ const bridgeSource = String.raw`
         idle: { id: "idle", state: "active", paused: false, priority: 50, label: "Idle account", subscription: { status: "usable", authenticated: true, usable: true, expired: false, email: "idle@example.com" }, health: { state: "healthy" }, turns: 0, requests: 0, quota: { windows: [
           { limit: 100, remaining: 100, windowDurationMins: 300, resetAt: "2020-01-01T00:00:00Z" },
         ] } },
+        named: { id: "named", state: "active", label: "ChatGPT account 6", subscription: { username: "demo-user" } },
         revoked: { id: "revoked", state: "revoked", paused: true, priority: 50, label: "Removed account", health: { state: "healthy" }, turns: 0, requests: 0 },
-        active: { id: "active", state: "active", paused: false, priority: 50, label: "Secondary account", subscription: { status: "usable", authenticated: true, usable: true, expired: false, email: "secondary@example.com" }, health: { state: "healthy" }, turns: 0, requests: 0, quota: { windows: [
+        active: { id: "active", state: "active", paused: false, priority: 50, label: "ChatGPT account 6", subscription: { username: "secondary-user", status: "usable", authenticated: true, usable: true, expired: false, email: "secondary@example.com" }, health: { state: "healthy" }, turns: 0, requests: 0, quota: { windows: [
           { name: "primary", limit: 100, remaining: 46, windowDurationMins: 10080 },
           { name: "secondary", limit: 100, remaining: quotaRefreshed ? 91 : 100, windowDurationMins: 300, resetAt: quotaResetAt },
         ] } },
@@ -398,6 +399,9 @@ test("the production renderer exposes model discovery and picker actions", { tim
     const accounts = page.locator(".subscription-account-row");
     const secondary = accounts.filter({ hasText: "secondary@example.com" });
     await secondary.waitFor();
+    assert.doesNotMatch(await accounts.allInnerTexts().then(rows => rows.join(" ")), /ChatGPT account 6|secondary-user/);
+    assert.match(await accounts.filter({hasText:"demo-user"}).innerText(), /Sign-in required/);
+    assert.match(await accounts.filter({hasText:"primary@example.com"}).innerText(), /Current account/);
     assert.match(await secondary.innerText(), /100% 5h limit remaining/);
     assert.doesNotMatch(await secondary.innerText(), /46%/);
     const current = accounts.filter({ hasText: "primary@example.com" });

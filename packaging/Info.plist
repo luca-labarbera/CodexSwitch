@@ -5,8 +5,8 @@
 <key>CFBundleDisplayName</key><string>Codex Switch</string>
 <key>CFBundleExecutable</key><string>CodexSwitch</string>
 <key>CFBundleIdentifier</key><string>io.github.codexswitch.app</string>
-<key>CFBundleShortVersionString</key><string>1.0.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.0.2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>CFBundleDevelopmentRegion</key><string>it</string>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
