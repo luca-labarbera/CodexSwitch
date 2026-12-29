@@ -8,5 +8,5 @@
 <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
 <choices-outline><line choice="app"/></choices-outline>
 <choice id="app" visible="false" title="Codex Switch"><pkg-ref id="io.github.codexswitch.app"/></choice>
-<pkg-ref id="io.github.codexswitch.app" version="1.0.10" onConclusion="none">payload.pkg</pkg-ref>
+<pkg-ref id="io.github.codexswitch.app" version="1.0.11" onConclusion="none">payload.pkg</pkg-ref>
 </installer-gui-script>

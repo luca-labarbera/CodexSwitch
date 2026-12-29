@@ -1,15 +1,31 @@
 use super::*;
 use std::io::{IsTerminal, Read};
-pub fn discovery(dir: &Path) -> bool {
-    if !cfg!(test) {
-        match std::env::var("CODEX_ROUTER_NO_DISCOVERY").as_deref() {
-            Ok("1") => return false,
-            Ok("0") => return true,
-            _ => {}
-        }
-    }
+pub fn discovery_setting(dir: &Path) -> Result<Option<bool>> {
     let path = dir.join("discovery-mode.json");
-    !path.exists() || read(&path).is_ok_and(|v| v["version"] == 1 && v["discovery"] == "enabled")
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+        Ok(_) => {}
+    }
+    let mode = read(&path)?;
+    match (mode["version"].as_u64(), mode["discovery"].as_str()) {
+        (Some(1), Some("enabled")) => Ok(Some(true)),
+        (Some(1), Some("disabled")) => Ok(Some(false)),
+        _ => anyhow::bail!("invalid discovery setting"),
+    }
+}
+pub fn discovery_override() -> Option<bool> {
+    if cfg!(test) {
+        return None;
+    }
+    match std::env::var("CODEX_ROUTER_NO_DISCOVERY").as_deref() {
+        Ok("1") => Some(false),
+        Ok("0") => Some(true),
+        _ => None,
+    }
+}
+pub fn discovery(dir: &Path) -> bool {
+    discovery_override().unwrap_or_else(|| discovery_setting(dir).is_ok_and(|v| v.unwrap_or(true)))
 }
 pub fn host(dir: &Path) -> bool {
     !cfg!(test)

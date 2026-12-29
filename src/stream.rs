@@ -5,26 +5,96 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Lines {
+    observe: bool,
+    oversized: bool,
+    arrays: usize,
+    quoted: Option<usize>,
+    escaped: bool,
     in_event: bool,
     began: bool,
     buf: Vec<u8>,
     data: Vec<u8>,
 }
 impl Lines {
+    pub fn observer() -> Self {
+        Self {
+            observe: true,
+            ..Default::default()
+        }
+    }
+    // Only the telemetry copy drops arrays and long strings. Keep the closing quote
+    // and subsequent fields (including type and usage) even across chunks.
+    fn observe_slice(&mut self, slice: &[u8]) {
+        for &b in slice {
+            if self.oversized {
+                break;
+            }
+            if self.buf.len() + self.data.len() >= 1024 * 1024 {
+                self.oversized = true;
+                self.buf.clear();
+                self.data.clear();
+                break;
+            }
+            let inside_array = self.arrays > 0;
+            if let Some(start) = self.quoted {
+                if self.escaped {
+                    self.escaped = false
+                } else if b == b'\\' {
+                    self.escaped = true
+                } else if b == b'"' {
+                    self.quoted = None
+                }
+                if !inside_array && self.buf.len() - start >= 4096 {
+                    if self.quoted.is_some() {
+                        continue;
+                    }
+                    self.buf.truncate(start);
+                }
+            } else {
+                match b {
+                    b'"' => self.quoted = Some(self.buf.len() + 1),
+                    b'[' if self.buf.starts_with(b"data:") => self.arrays += 1,
+                    b']' if inside_array => self.arrays -= 1,
+                    _ => {}
+                }
+            }
+            if inside_array && self.arrays > 0 && b != b'\n' {
+                continue;
+            }
+            self.buf.push(b);
+        }
+    }
     pub fn at_boundary(&self) -> bool {
-        !self.in_event && self.buf.is_empty() && self.data.is_empty()
+        !self.oversized && !self.in_event && self.buf.is_empty() && self.data.is_empty()
     }
     pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<Vec<u8>>> {
         let mut frames = vec![];
         for slice in chunk.split_inclusive(|c| *c == b'\n') {
-            ensure!(
-                self.buf.len() + self.data.len() + slice.len() <= 16 * 1024 * 1024,
-                "oversize event"
-            );
-            self.buf.extend_from_slice(slice);
+            if self.observe {
+                self.observe_slice(slice);
+                if self.oversized {
+                    if slice.ends_with(b"\n") {
+                        self.in_event = true;
+                        self.oversized = false;
+                        self.arrays = 0;
+                        self.quoted = None;
+                        self.escaped = false;
+                    }
+                    continue;
+                }
+            } else {
+                ensure!(
+                    self.buf.len() + self.data.len() + slice.len() <= 16 * 1024 * 1024,
+                    "oversize event"
+                );
+                self.buf.extend_from_slice(slice);
+            }
             if self.buf.last() != Some(&b'\n') {
                 continue;
             }
+            self.arrays = 0;
+            self.quoted = None;
+            self.escaped = false;
             self.buf.pop();
             if self.buf.last() == Some(&b'\r') {
                 self.buf.pop();

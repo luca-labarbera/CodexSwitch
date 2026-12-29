@@ -709,7 +709,8 @@ async fn attempt(
     let Ok(res) = crate::transport::send(
         request,
         pieces,
-        leaf == "responses" && !plan,
+        // Native POSTs can already be running when a gateway returns a timeout.
+        route.wire != Wire::Native && leaf == "responses" && !plan,
         &mut turn.retries,
     )
     .await
@@ -806,7 +807,7 @@ async fn attempt(
             axum::http::HeaderValue::from_static("text/event-stream"),
         );
         let flow = async_stream::stream! {
-            let mut lines = Lines::default();
+            let mut lines = if bridge.is_none(){Lines::observer()}else{Lines::default()};
             let mut complete = false;
             if let Some(b) = bridge.as_mut() {
                 yield Ok::<Bytes, std::io::Error>(b.start().into());
@@ -825,8 +826,7 @@ async fn attempt(
                 let Some(Ok(chunk))=next else{break};
                 turn.progress();
 
-                // Forward native event bytes unchanged. The observer never
-                // buffers the full response or gates an already complete turn.
+                // Forward native bytes unchanged, independently of telemetry size.
                 let events = lines.feed(&chunk);
                 let Ok(events) = events else { break };
                 for data in events {

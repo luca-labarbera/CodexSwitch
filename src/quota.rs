@@ -105,19 +105,25 @@ fn window_duration(w: &Value, name: &str) -> Option<Period> {
         None => Period::named(name),
     }
 }
+pub(crate) fn current_windows(q: &Value) -> impl Iterator<Item = &Value> {
+    let at = now();
+    let fresh = timestamp(&q["nextRefreshAt"]).is_none_or(|t| t > at);
+    q["windows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(move |w| {
+            fresh
+                && timestamp(&w["observedAt"]).is_none_or(|t| t >= at - 86400)
+                && timestamp(&w["resetAt"]).is_none_or(|t| t > at)
+        })
+}
 pub fn stored(q: &Value) -> Windows {
     let mut result = Windows::default();
-    let at = now();
-    if timestamp(&q["nextRefreshAt"]).is_some_and(|t| t <= at) {
-        return result;
-    }
-    for w in q["windows"].as_array().into_iter().flatten() {
+    for w in current_windows(q) {
         let Some(period) = window_duration(w, w["name"].as_str().unwrap_or_default()) else {
             continue;
         };
-        if timestamp(&w["observedAt"]).is_some_and(|t| t < at - 86400) {
-            continue;
-        }
         if let (Some(left), Some(limit)) = (w["remaining"].as_f64(), w["limit"].as_f64())
             && limit > 0.
         {

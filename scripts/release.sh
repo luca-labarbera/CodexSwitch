@@ -11,9 +11,9 @@ APP_OUT="$work/root/Applications/Codex Switch.app" ./scripts/build-macos.sh
 cp packaging/*.html "$work/resources/"
 pkgbuild --analyze --root "$work/root" "$work/apps.plist"
 plutil -replace 0.BundleIsRelocatable -bool NO "$work/apps.plist"
-pkgbuild --root "$work/root" --identifier io.github.codexswitch.app --version 1.0.10 --install-location / --component-plist "$work/apps.plist" "$work/payload.pkg"
-pkg='Codex-Switch-1.0.10-arm64.pkg'
-dmg='Codex-Switch-1.0.10-arm64.dmg'
+pkgbuild --root "$work/root" --identifier io.github.codexswitch.app --version 1.0.11 --install-location / --component-plist "$work/apps.plist" "$work/payload.pkg"
+pkg='Codex-Switch-1.0.11-arm64.pkg'
+dmg='Codex-Switch-1.0.11-arm64.dmg'
 productbuild --distribution packaging/distribution.xml --resources "$work/resources" --package-path "$work" --sign "$INSTALLER_IDENTITY" --timestamp "$work/image/$pkg"
 pkgutil --check-signature "$work/image/$pkg"
 cp "$work/image/$pkg" dist/

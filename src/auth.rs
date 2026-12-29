@@ -116,10 +116,23 @@ pub fn native(
                 && v.trim() != c.caller
                 && v.trim() != c.internal
         });
-    let discovery = crate::catalog::keys::discovery(&c.dir)
-        && read(&c.dir.join("discovery-mode.json"))
-            .ok()
-            .is_some_and(|s| s["discovery"] == "enabled");
+    // A damaged policy must not silently route a selected account through the client.
+    let discovery = if let Some(enabled) =
+        crate::catalog::keys::discovery_setting(&c.dir).map_err(|_| unavailable)?
+    {
+        enabled && crate::catalog::keys::discovery_override() != Some(false)
+    } else {
+        // Legacy installations without saved routing may use the caller's own session.
+        if crate::accounts::state(&c.dir).map_err(|_| unavailable)?["policy"]["enabled"] != false
+            || c.dir
+                .join("chatgpt-profile-switch.json")
+                .try_exists()
+                .map_err(|_| unavailable)?
+        {
+            return Err(unavailable);
+        }
+        false
+    };
     let mut pair = None;
     let mut account = None;
     if let Some((_, bearer)) = supplied

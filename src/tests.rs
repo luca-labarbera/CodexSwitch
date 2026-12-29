@@ -668,7 +668,7 @@ async fn memory_admission_is_shared_and_released() {
     assert!(budget.read(Body::from(vec![0u8; 131072])).await.is_ok());
 }
 #[tokio::test]
-async fn native_retries_only_before_headers_and_replays_identical_body() {
+async fn explicitly_replayable_requests_keep_identical_body() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let count = Arc::new(AtomicUsize::new(0));
     let counter = count.clone();
@@ -949,7 +949,7 @@ async fn network_recovers_when_listener_returning_after_outage() {
     });
     let mut retries = 0;
     let request = local::client().unwrap().post(format!("http://{addr}/test"));
-    let res = transport::send(request, vec!["hello".into()], true, &mut retries)
+    let res = transport::send(request, vec!["hello".into()], false, &mut retries)
         .await
         .unwrap();
     assert_eq!(res.text().await.unwrap(), "restored");
@@ -2126,4 +2126,168 @@ async fn luna_uses_selected_login_and_preserves_provider_event() {
     assert_eq!(post().await.unwrap().status(), 503);
     fs::write(d.join("chatgpt-account-pool.json"), "{").unwrap();
     assert_eq!(post().await.unwrap().status(), 503);
+}
+#[test]
+fn expired_zero_does_not_block_a_selected_profile() {
+    let p = pool::Pool::default();
+    let mut state = json!({"policy":{"enabled":true,"mode":"switch","selectedAccountId":"acct_aaaaaaaa"},"accounts":{"acct_aaaaaaaa":{"state":"active","quota":{"windows":[{"name":"5h","remaining":0,"limit":100,"resetAt":"2020-01-01T00:00:00Z"}]}}}});
+    assert!(
+        quota::stored(&state["accounts"]["acct_aaaaaaaa"]["quota"])
+            .best()
+            .is_none()
+    );
+    let eligible = |state: &Value| {
+        p.select(state, None, &Default::default(), |_| Some(()))
+            .is_some()
+    };
+    assert!(eligible(&state));
+    let future = chrono::Utc::now().timestamp() + 3600;
+    state["accounts"]["acct_aaaaaaaa"]["quota"]["windows"][0]["resetAt"] = json!(future);
+    assert!(!eligible(&state));
+    state["accounts"]["acct_aaaaaaaa"]["quota"]["nextRefreshAt"] = json!(future - 4000);
+    assert!(eligible(&state));
+    state["accounts"]["acct_aaaaaaaa"]["quota"] = json!({"windows":[{"remaining":0,"limit":100,"resetAt":future-4000},{"remaining":0,"limit":100,"resetAt":future}]});
+    assert!(!eligible(&state));
+}
+#[test]
+fn unreadable_discovery_never_uses_client_instead_of_selected_profile() {
+    let (d, c) = fixture();
+    settings::atomic(d.path(),"chatgpt-account-pool.json",&json!({"version":1,"policy":{"enabled":true,"mode":"switch","selectedAccountId":"acct_aaaaaaaa"},"accounts":{"acct_aaaaaaaa":{"state":"active"}}})).unwrap();
+    let mut h = axum::http::HeaderMap::new();
+    h.insert("authorization", "Bearer client".parse().unwrap());
+    let p = pool::Pool::default();
+    settings::atomic(
+        d.path(),
+        "discovery-mode.json",
+        &json!({"version":1,"discovery":"enabled"}),
+    )
+    .unwrap();
+    assert_eq!(auth::native(&c, &h, &p).unwrap_err(), 503);
+    fs::write(d.path().join("discovery-mode.json"), "{broken").unwrap();
+    assert_eq!(auth::native(&c, &h, &p).unwrap_err(), 503);
+    fs::remove_file(d.path().join("discovery-mode.json")).unwrap();
+    assert_eq!(auth::native(&c, &h, &p).unwrap_err(), 503);
+    settings::atomic(
+        d.path(),
+        "discovery-mode.json",
+        &json!({"version":1,"discovery":"disabled"}),
+    )
+    .unwrap();
+    let (out, _, selected) = auth::native(&c, &h, &p).unwrap();
+    assert!(selected.is_none());
+    assert_eq!(out["authorization"], "Bearer client");
+}
+#[tokio::test]
+async fn native_sse_forwards_large_events_intact() {
+    let (d, c) = fixture();
+    let mut app = server::App::new(c).unwrap();
+    let expected = format!(
+        "data: {{\"type\":\"response.output_item.done\",\"item\":{{\"type\":\"image_generation_call\",\"result\":\"{}\"}}}}\n\ndata: {{\"type\":\"response.completed\"}}\n\n",
+        "a".repeat(16 * 1024 * 1024)
+    );
+    let payload = bytes::Bytes::copy_from_slice(expected.as_bytes());
+    app.mock = Some(
+        serve(Router::new().fallback(move || {
+            let body = payload.clone();
+            async move { ([("content-type", "text/event-stream")], body) }
+        }))
+        .await,
+    );
+    let url = serve(Arc::new(app).router()).await;
+    let res = local::client()
+        .unwrap()
+        .post(format!("{url}/_codex-router/{CALLER}/v1/responses"))
+        .bearer_auth("test")
+        .json(&json!({"model":"gpt-6.3-astra","input":"test","stream":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let raw = res.bytes().await.unwrap();
+    assert!(raw.as_ref() == expected.as_bytes());
+    assert_eq!(
+        meter::recent(&d.path().join("usage-events.jsonl"))[0]["status"],
+        200
+    );
+}
+#[tokio::test]
+async fn native_gateway_timeout_does_not_replay_a_delivered_request() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (_d, c) = fixture();
+    let mut app = server::App::new(c).unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let n = count.clone();
+    app.mock = Some(
+        serve(Router::new().fallback(move |req: Request| {
+            let n = n.clone();
+            async move {
+                let data = to_bytes(req.into_body(), 1024).await.unwrap();
+                assert!(data.len() > 10);
+                if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                    axum::http::StatusCode::GATEWAY_TIMEOUT
+                } else {
+                    axum::http::StatusCode::OK
+                }
+            }
+        }))
+        .await,
+    );
+    let url = serve(Arc::new(app).router()).await;
+    let res = local::client()
+        .unwrap()
+        .post(format!("{url}/_codex-router/{CALLER}/v1/responses"))
+        .bearer_auth("test")
+        .json(&json!({"model":"gpt-6.3-astra","input":"test"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 504);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}
+#[test]
+fn native_observer_preserves_terminal_metadata_after_large_output() {
+    let mut observer = stream::Lines::observer();
+    let raw = format!(
+        "data: {}\r\n\r\n",
+        json!({"response":{"output":[{"text":"escaped ] \" [","nested":[1,2]}],"result":"x".repeat(17000000),"usage":{"output_tokens":5}},"type":"response.completed"})
+    );
+    let mut frames = vec![];
+    for chunk in raw.as_bytes().chunks(7777) {
+        frames.extend(observer.feed(chunk).unwrap());
+    }
+    assert!(observer.at_boundary());
+    assert_eq!(frames.len(), 1);
+    assert!(frames[0].len() < 512);
+    let value: Value = serde_json::from_slice(&frames[0]).unwrap();
+    assert_eq!(value["type"], "response.completed");
+    assert_eq!(value["response"]["usage"]["output_tokens"], 5);
+}
+
+#[tokio::test]
+async fn native_disconnect_after_upload_is_not_replayed() {
+    use tokio::io::AsyncReadExt;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let peer = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"\r\n\r\ntest-body") {
+            assert!(socket.read_buf(&mut bytes).await.unwrap() > 0);
+        }
+        drop(socket);
+        tokio::time::timeout(std::time::Duration::from_millis(450), listener.accept())
+            .await
+            .is_err()
+    });
+    let mut retries = 0;
+    let req = local::client()
+        .unwrap()
+        .post(format!("http://{addr}/responses"));
+    assert!(
+        transport::send(req, vec!["test-body".into()], false, &mut retries)
+            .await
+            .is_err()
+    );
+    assert_eq!(retries, 0);
+    assert!(peer.await.unwrap());
 }

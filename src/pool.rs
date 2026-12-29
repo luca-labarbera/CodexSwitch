@@ -30,9 +30,7 @@ pub(crate) fn valid_id(id: &str) -> bool {
     })
 }
 fn remaining(account: &V) -> Option<f64> {
-    account["quota"]["windows"]
-        .as_array()?
-        .iter()
+    crate::quota::current_windows(&account["quota"])
         .take(16)
         .filter_map(|w| {
             let limit = w["limit"].as_f64()?;
