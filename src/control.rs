@@ -88,6 +88,7 @@ fn snapshot(c: &Catalog) -> Result<V> {
                         | "at"
                         | "provider"
                         | "status"
+                        | "streamError"
                         | "inputTokens"
                         | "outputTokens"
                         | "totalTokens"

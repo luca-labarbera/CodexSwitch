@@ -76,7 +76,12 @@ impl Pool {
             return None;
         }
         let selected = p["selectedAccountId"].as_str();
-        let forced = pin.or_else(|| if p["mode"] == "pool" { None } else { selected });
+        // Only explicit pool mode can choose another login.
+        let forced = match pin {
+            Some(id) => Some(id),
+            None if p["mode"] == "pool" => None,
+            None => Some(selected?),
+        };
         let order = |id: &str| {
             p["priorityOrder"]
                 .as_array()

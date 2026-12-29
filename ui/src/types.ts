@@ -469,6 +469,7 @@ export interface ProviderUsageSnapshot {
 }
 
 export interface UsageEvent {
+  streamError?: "context_limit" | "quota" | "rate_limit" | "authentication" | "provider";
   meteringVersion?: number;
   at: string;
   model?: string;

@@ -18,6 +18,7 @@ import {
   formatDateTime,
   formatDuration,
   remainingPercent,
+  streamErrorLabel,
 } from "../lib";
 import type {
   AccountUsage,
@@ -675,8 +676,8 @@ function StatusSummary({ items }: {
 }
 
 function EventRow({ event }: { event: UsageEventTelemetry }) {
-  const success = Boolean(event.status && event.status >= 200 && event.status < 400);
-  const failure = Boolean(event.status && event.status >= 400);
+  const success = Boolean(!event.streamError && event.status && event.status >= 200 && event.status < 400);
+  const failure = Boolean(event.streamError || (event.status && event.status >= 400));
   const total = event.totalTokens ?? (
     event.inputTokens !== undefined || event.outputTokens !== undefined
       ? (event.inputTokens || 0) + (event.outputTokens || 0)
@@ -703,7 +704,7 @@ function EventRow({ event }: { event: UsageEventTelemetry }) {
       </span>
       <span className="st-event-duration">
         <strong>{event.durationMs ? formatDuration(event.durationMs) : "No duration"}</strong>
-        <small>{event.status || "No status"}</small>
+        <small>{streamErrorLabel(event.streamError) ?? (event.status || "No status")}</small>
       </span>
       <span className="st-event-time">
         <time dateTime={dateTimeValue(event.at)}>{formatDateTime(event.at)}</time>

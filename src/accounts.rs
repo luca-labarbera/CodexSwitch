@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value as V, json};
 use std::path::Path;
 const FILE: &str = "chatgpt-account-pool.json";
-fn state(dir: &Path) -> Result<V> {
+pub(crate) fn state(dir: &Path) -> Result<V> {
     let path = dir.join(FILE);
     let data = if path.try_exists()? {
         read(&path)?

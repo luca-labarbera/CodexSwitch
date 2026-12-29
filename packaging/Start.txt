@@ -1,4 +1,4 @@
-Codex Switch 1.0.9
+Codex Switch 1.0.10
 macOS 13 or later · Apple silicon
 
 1. Open the installer package in this disk image.

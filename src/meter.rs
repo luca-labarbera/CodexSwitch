@@ -68,6 +68,7 @@ pub struct Turn {
     start: Instant,
     _permit: Arc<OwnedSemaphorePermit>,
     pub status: u16,
+    stream_error: Option<&'static str>,
     last_tick: Instant,
     pub retries: u8,
     pub failover_from: Option<String>,
@@ -128,6 +129,30 @@ impl Turn {
             update()
         }
     }
+    // Keep only an allowlisted category. Provider messages may contain user data.
+    pub fn stream_failure(&mut self, event: &Value, status: Option<u16>) {
+        let code = [
+            &event["response"]["error"]["code"],
+            &event["error"]["code"],
+            &event["code"],
+        ]
+        .into_iter()
+        .find_map(Value::as_str)
+        .unwrap_or_default();
+        self.stream_error = Some(match code {
+            "context_length_exceeded" | "context_window_exceeded" | "context_length_error" => {
+                "context_limit"
+            }
+            "insufficient_quota" | "usage_limit_reached" => "quota",
+            "rate_limit_exceeded" | "rate_limit_error" => "rate_limit",
+            "invalid_api_key" | "invalid_token" | "token_expired" | "authentication_error" => {
+                "authentication"
+            }
+            _ => "provider",
+        });
+        self.status = status.unwrap_or(0);
+        self.usage.update(event);
+    }
     pub fn set_status(&mut self, code: u16) {
         self.status = code
     }
@@ -161,6 +186,7 @@ impl Turn {
             start: Instant::now(),
             _permit: permit,
             status: 0,
+            stream_error: None,
             last_tick: Instant::now(),
             retries: 0,
             failover_from: None,
@@ -224,10 +250,12 @@ impl Drop for Turn {
         };
         a.scopes.remove(&self.id);
         a.last = row.clone();
-        if self.status >= 400 {
-            a.failed = Some(Instant::now())
-        } else if (200..300).contains(&self.status) {
-            a.failed = None;
+        if self.stream_error != Some("context_limit") {
+            if self.stream_error.is_some() || self.status >= 400 {
+                a.failed = Some(Instant::now())
+            } else if (200..300).contains(&self.status) {
+                a.failed = None;
+            }
         }
         if let Some(notify) = &a.notify {
             notify();
@@ -259,6 +287,12 @@ impl Drop for Turn {
         row.as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
+        if let Some(reason) = self.stream_error {
+            row["streamError"] = json!(reason);
+            if self.status == 0 {
+                row.as_object_mut().unwrap().remove("status");
+            }
+        }
         let mut options = OpenOptions::new();
         options.create(true).append(true);
         #[cfg(unix)]
@@ -314,10 +348,12 @@ impl Totals {
         let value = |k: &str| row[k].as_u64().unwrap_or(0);
         let status = value("status");
         self.requests += 1;
-        self.errors += u64::from(status >= 400);
-        self.cancelled += u64::from(status == 0);
+        let failed = row["streamError"].is_string() || status >= 400;
+        self.errors += u64::from(failed);
+        self.cancelled += u64::from(!failed && status == 0);
         self.retries = self.retries.saturating_add(value("retries"));
-        self.recovered += u64::from(value("retries") > 0 && (200..300).contains(&status));
+        self.recovered +=
+            u64::from(!failed && value("retries") > 0 && (200..300).contains(&status));
         self.duration_ms = self.duration_ms.saturating_add(value("durationMs"));
         self.tool_result_bytes_saved = self
             .tool_result_bytes_saved

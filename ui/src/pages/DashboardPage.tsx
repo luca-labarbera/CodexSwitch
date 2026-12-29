@@ -18,6 +18,7 @@ import {
   formatDateTime,
   formatDuration,
   remainingPercent,
+  streamErrorLabel,
 } from "../lib";
 import type {
   AccountUsage,
@@ -749,7 +750,7 @@ function ModelBreakdownFacts({ row }: { row: TrafficBreakdownRow }) {
 
 function DashboardEventRow({ event }: { event: UsageEvent }) {
   const status = event.status;
-  const tone: Tone | "neutral" = status === undefined
+  const tone: Tone | "neutral" = event.streamError ? "danger" : status === undefined
     ? "neutral"
     : status >= 400 ? "danger" : status >= 200 ? "success" : "neutral";
   const total = tokenCountFromEvent(event);
@@ -780,7 +781,7 @@ function DashboardEventRow({ event }: { event: UsageEvent }) {
       </span>
       <span className="db-event-status" title={status ? `HTTP ${status}` : undefined}>
         <Badge tone={tone === "neutral" ? "neutral" : tone}>
-          {outcome}
+          {streamErrorLabel(event.streamError) ?? outcome}
         </Badge>
       </span>
     </article>
@@ -1353,7 +1354,7 @@ function tokensPerSecondFromEvent(event: UsageEvent): number | null {
   const durationMs = optionalNumber(event.durationMs);
   const firstTokenMs = optionalNumber(event.firstTokenMs);
   if (output === null || output <= 0 || durationMs === null || durationMs <= 0 || firstTokenMs === null) return null;
-  if (event.status === undefined || event.status < 200 || event.status >= 400) return null;
+  if (event.streamError || event.status === undefined || event.status < 200 || event.status >= 400) return null;
   if (
     event.retries
     || event.streamAborted

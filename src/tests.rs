@@ -474,6 +474,8 @@ fn round_robin_and_pinned_session() {
     s["policy"]["mode"] = json!("switch");
     assert_eq!(pick(&s), "acct_aaaaaaaa");
     assert!(pool.select(&s, None, &h, |_| None::<()>).is_none());
+    s["policy"]["selectedAccountId"] = Value::Null;
+    assert!(pool.select(&s, None, &h, |_| Some(())).is_none());
 }
 
 #[tokio::test]
@@ -1631,6 +1633,10 @@ mod websocket {
                 let v:Value=serde_json::from_str(&raw).unwrap();
                 assert_eq!(v["type"],"response.create");
                 if v["input"]=="drop"{return}
+                if v["input"]=="context"{
+                    socket.send(Message::Text(json!({"type":"error","error":{"code":"context_length_exceeded","message":"private"}}).to_string().into())).await.unwrap();
+                    return
+                }
                 if v["input"]=="wait"{
                     socket.send(Message::Text(json!({"type":"response.created","response":{"id":"resp_wait"}}).to_string().into())).await.unwrap();
                     let cancel=socket.recv().await.unwrap().unwrap().into_data();
@@ -1872,6 +1878,32 @@ mod websocket {
         assert_eq!(rows[0]["status"], 0);
     }
     #[tokio::test]
+    async fn websocket_context_limit_is_not_a_transport_failure() {
+        let (dir, app, url) = server().await;
+        let (mut c, _) = connect_async(request(&url, MODEL)).await.unwrap();
+        c.send(tungstenite::Message::text(
+            json!({"type":"response.create","model":MODEL,"input":"context"}).to_string(),
+        ))
+        .await
+        .unwrap();
+        assert!(
+            c.next()
+                .await
+                .unwrap()
+                .unwrap()
+                .to_string()
+                .contains("context_length_exceeded")
+        );
+        let rows = meter::recent(&dir.path().join("usage-events.jsonl"));
+        assert_eq!(rows[0]["streamError"], "context_limit");
+        assert!(rows[0].get("status").is_none());
+        assert!(!rows[0].to_string().contains("private"));
+        assert_eq!(app.health()["activity"]["state"], "idle");
+        let totals = &meter::summary(dir.path(), 1).unwrap()["totals"];
+        assert_eq!(totals["errors"], 1);
+        assert_eq!(totals["cancelled"], 0);
+    }
+    #[tokio::test]
     async fn disconnect_after_send_does_not_replay() {
         let (dir, app, url) = server().await;
         let (mut c, _) = connect_async(request(&url, MODEL)).await.unwrap();
@@ -2009,4 +2041,89 @@ fn interleaved_history_preserves_current_audio_and_user_images() {
     assert_eq!(upload.stats.count, 1);
     let actual: Value = serde_json::from_slice(&buf).unwrap();
     assert!(actual == expected);
+}
+
+#[tokio::test]
+async fn luna_uses_selected_login_and_preserves_provider_event() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let (dir, _) = fixture();
+    let d = dir.path();
+    settings::atomic(
+        d,
+        "merged-models.json",
+        &json!({"models":[{"slug":"gpt-6-luna"}]}),
+    )
+    .unwrap();
+    settings::atomic(
+        d,
+        "discovery-mode.json",
+        &json!({"version":1,"discovery":"enabled"}),
+    )
+    .unwrap();
+    let mut state = json!({"version":1,"policy":{"enabled":true,"mode":"switch","selectedAccountId":"acct_aaaaaaaa"},"accounts":{}});
+    for id in ["acct_aaaaaaaa", "acct_bbbbbbbb"] {
+        state["accounts"][id] = json!({"state":"active"});
+        let home = d.join("chatgpt-accounts").join(id);
+        fs::create_dir_all(&home).unwrap();
+        let jwt = format!(
+            "test.{}.sig",
+            URL_SAFE_NO_PAD
+                .encode(json!({"exp":chrono::Utc::now().timestamp()+3600,"sub":id}).to_string())
+        );
+        settings::atomic(
+            &home,
+            "auth.json",
+            &json!({"tokens":{"access_token":jwt,"account_id":id}}),
+        )
+        .unwrap();
+    }
+    settings::atomic(d, "chatgpt-account-pool.json", &state).unwrap();
+    const EVENT: &str = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"private detail\"}}}\n\n";
+    let mut app = server::App::new(catalog::Catalog::load(d.into()).unwrap()).unwrap();
+    app.mock = Some(
+        serve(Router::new().fallback(|req: Request| async move {
+            assert_eq!(req.headers()["chatgpt-account-id"], "acct_aaaaaaaa");
+            assert_ne!(req.headers()["authorization"], "Bearer incoming");
+            let v: Value =
+                serde_json::from_slice(&to_bytes(req.into_body(), 1024).await.unwrap()).unwrap();
+            assert_eq!(
+                v,
+                json!({"model":"gpt-6-luna","input":"original","stream":true})
+            );
+            ([("content-type", "text/event-stream")], EVENT)
+        }))
+        .await,
+    );
+    let app = Arc::new(app);
+    let base = serve(app.clone().router()).await;
+    let client = local::client().unwrap();
+    let post = || {
+        client
+            .post(format!("{base}/_codex-router/{CALLER}/v1/responses"))
+            .bearer_auth("incoming")
+            .header("chatgpt-account-id", "acct_bbbbbbbb")
+            .json(&json!({"model":"gpt-6-luna","input":"original","stream":true}))
+            .send()
+    };
+    let reply = post().await.unwrap();
+    assert_eq!(reply.status(), 200);
+    assert_eq!(reply.text().await.unwrap(), EVENT);
+    let rows = meter::recent(&d.join("usage-events.jsonl"));
+    assert_eq!(rows[0]["status"], 200);
+    assert_eq!(rows[0]["streamError"], "context_limit");
+    assert!(!rows[0].to_string().contains("private detail"));
+    assert_eq!(app.health()["activity"]["state"], "idle");
+    settings::atomic(
+        d,
+        "chatgpt-profile-switch.json",
+        &json!({"pending":true,"desired":"acct_bbbbbbbb"}),
+    )
+    .unwrap();
+    assert_eq!(post().await.unwrap().status(), 503);
+    fs::remove_file(d.join("chatgpt-profile-switch.json")).unwrap();
+    state["policy"]["selectedAccountId"] = Value::Null;
+    settings::atomic(d, "chatgpt-account-pool.json", &state).unwrap();
+    assert_eq!(post().await.unwrap().status(), 503);
+    fs::write(d.join("chatgpt-account-pool.json"), "{").unwrap();
+    assert_eq!(post().await.unwrap().status(), 503);
 }

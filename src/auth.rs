@@ -125,14 +125,33 @@ pub fn native(
     if let Some((_, bearer)) = supplied
         && discovery
     {
-        let state = read(&c.dir.join("chatgpt-account-pool.json")).unwrap_or_default();
+        let state = crate::accounts::state(&c.dir).map_err(|_| unavailable)?;
         let policy = &state["policy"];
-        let profile = read(&c.dir.join("chatgpt-profile-switch.json")).unwrap_or_default();
+        if !policy["enabled"].is_boolean() {
+            return Err(unavailable);
+        }
+        let path = c.dir.join("chatgpt-profile-switch.json");
+        let profile = if path.try_exists().map_err(|_| unavailable)? {
+            let v = read(&path).map_err(|_| unavailable)?;
+            if !v["pending"].is_boolean() {
+                return Err(unavailable);
+            }
+            v
+        } else {
+            Value::Null
+        };
         let pin = if profile["pending"] == true {
             Some(profile["desired"].as_str().ok_or(unavailable)?)
         } else {
             None
         };
+        if policy["enabled"] == true
+            && policy["mode"] == "switch"
+            && let Some(desired) = pin
+            && policy["selectedAccountId"] != desired
+        {
+            return Err(unavailable);
+        }
         if pin.is_some() || policy["enabled"] == true {
             let (id, credentials) = pool
                 .select(&state, pin, headers, |id| {

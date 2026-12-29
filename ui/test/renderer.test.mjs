@@ -61,6 +61,7 @@ const bridgeSource = String.raw`
       { id: "kilo-free", displayName: "Kilo Free", kind: "anonymous" },
       ...oxProviders.map(({ id, displayName, kind }) => ({ id, displayName, kind })),
     ],
+    usageEvents: [{ at: new Date().toISOString(), model:"gpt-6-luna", provider:"openai", status:200, streamError:"context_limit" }],
     models: [selectedModel, ...activeOxModels],
     modelSettings: {
       subagents,
@@ -305,6 +306,8 @@ test("the production renderer exposes model discovery and picker actions", { tim
 
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await page.getByRole("navigation", { name: "Control center sections" }).waitFor();
+    await page.getByRole("button", { name: "Status", exact: true }).click();
+    await page.getByText("Context full", {exact:true}).first().waitFor({timeout:4000});
     await page.getByRole("button", { name: "Models", exact: true }).click();
 
     // The connections strip carries every account: connected providers as

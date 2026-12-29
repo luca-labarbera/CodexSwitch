@@ -1,4 +1,14 @@
-import type { UsageBucket, UsageMetric } from "./types";
+import type { UsageBucket, UsageMetric, UsageEvent } from "./types";
+
+export function streamErrorLabel(code: UsageEvent["streamError"]) {
+  switch (code) {
+    case "context_limit": return "Context full";
+    case "quota": return "Quota exhausted";
+    case "rate_limit": return "Rate limited";
+    case "authentication": return "Sign-in required";
+    case "provider": return "Provider error";
+  }
+}
 
 export function compactNumber(value: number | null | undefined): string {
   const number = Math.max(0, Number(value) || 0);

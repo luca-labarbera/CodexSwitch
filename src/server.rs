@@ -853,7 +853,7 @@ async fn attempt(
                                 complete = true;
                             }
                             "response.failed" | "error" => {
-                                turn.set_status(502);
+                                turn.stream_failure(&v,Some(code.as_u16()));
                                 yield Ok(chunk);
                                 return;
                             }

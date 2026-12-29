@@ -241,6 +241,11 @@ struct Command {
     model: Option<String>,
     generate: Option<bool>,
 }
+enum Progress {
+    Streaming,
+    Finished,
+    Failed,
+}
 impl Session {
     fn prepare(&self, data: Bytes, model: &str, generate: bool) -> Result<(Up, Option<Turn>)> {
         let current = self.app.cat.current()?;
@@ -299,20 +304,28 @@ impl Session {
         });
         Ok((frame, turn))
     }
-    fn observe(&mut self, data: &Bytes, turn: &mut Option<Turn>) -> Result<Option<u16>> {
+    fn observe(&mut self, data: &Bytes, turn: &mut Option<Turn>) -> Result<Progress> {
         let v: V = serde_json::from_slice(data)?;
         let kind = bridge::text(&v["type"]);
         let quota = crate::quota::event(&v);
         self.quota.merge(quota);
+        if matches!(kind, "response.failed" | "error") {
+            let status = v["status"]
+                .as_u64()
+                .filter(|n| (400..600).contains(n))
+                .map(|n| n as u16);
+            if let Some(mut t) = turn.take() {
+                t.quota(quota);
+                t.stream_failure(&v, status);
+            }
+            if let (Some(id), Some(code)) = (&self.account, status) {
+                self.app.pool.observe(id, code, &HeaderMap::new());
+            }
+            return Ok(Progress::Failed);
+        }
         let status = match kind {
             "response.completed" | "response.incomplete" | "response.done" => Some(200),
             "response.cancelled" | "response.canceled" => Some(0),
-            "response.failed" | "error" => Some(
-                v["status"]
-                    .as_u64()
-                    .filter(|n| (400..600).contains(n))
-                    .unwrap_or(502) as u16,
-            ),
             _ => None,
         };
         if let Some(t) = turn.as_mut() {
@@ -338,7 +351,11 @@ impl Session {
             }
             turn.take();
         }
-        Ok(status)
+        Ok(if status.is_some() {
+            Progress::Finished
+        } else {
+            Progress::Streaming
+        })
     }
 
     async fn relay(mut self, mut client: Client, mut remote: Remote) -> Result<()> {
@@ -394,10 +411,10 @@ impl Session {
                         Some(Ok(Up::Ping(_)|Up::Pong(_)))=>continue,
                         _=>{if let Some(t)=turn.as_mut(){t.set_status(502)} break}
                     };
-                    let status=self.observe(&data,&mut turn)?;
-                    if status.is_some(){pending=false}
+                    let progress=self.observe(&data,&mut turn)?;
+                    if matches!(progress,Progress::Finished){pending=false}
                     timeout(SEND,client.send(Up::Text(data.try_into()?))).await??;
-                    if status.is_some_and(|s|s>=400){break}
+                    if matches!(progress,Progress::Failed){break}
                 }
             }
             deadline =
